@@ -12,7 +12,7 @@
 /// test/core/database/performance_indexes_test.dart fails if the DDL
 /// references a table missing from the current schema).
 ///
-/// This file must stay Flutter-free: it is imported by tools/db_bench.dart,
+/// This file must stay Flutter-free: it is imported by tool/perf/db_bench.dart,
 /// which runs on the plain Dart VM.
 library;
 
@@ -685,6 +685,24 @@ const List<PerformanceIndex> kPerformanceIndexes = [
     ddl:
         'CREATE INDEX IF NOT EXISTS idx_media_identification_crops_hlc '
         'ON media_identification_crops(hlc)',
+  ),
+  (
+    name: 'idx_species_covers_hlc',
+    ddl:
+        'CREATE INDEX IF NOT EXISTS idx_species_covers_hlc '
+        'ON species_covers(hlc)',
+  ),
+  (
+    name: 'idx_species_practice_hlc',
+    ddl:
+        'CREATE INDEX IF NOT EXISTS idx_species_practice_hlc '
+        'ON species_practice(hlc)',
+  ),
+  (
+    name: 'idx_species_practice_diver',
+    ddl:
+        'CREATE INDEX IF NOT EXISTS idx_species_practice_diver '
+        'ON species_practice(diver_id)',
   ),
 ];
 

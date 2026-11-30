@@ -17,6 +17,7 @@ import 'package:submersion/features/dive_log/data/repositories/profile_series_re
 import 'package:submersion/features/dive_log/data/repositories/tank_computer_links.dart';
 import 'package:submersion/features/dive_log/data/repositories/tank_pressure_series_repository.dart';
 import 'package:submersion/features/equipment/data/repositories/equipment_location_buddy_links.dart';
+import 'package:submersion/features/equipment/data/repositories/equipment_seller_links.dart';
 import 'package:submersion/features/settings/data/repositories/diver_settings_repository.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart'
     show AppSettings;
@@ -308,6 +309,7 @@ class DiverRepository {
                 divingSince: Value(diver.divingSince?.year),
                 socialHandle: Value(diver.socialHandle),
                 buddyCardShare: Value(diver.buddyCardShare),
+                emergencyTagShare: Value(diver.emergencyTagShare),
                 sex: Value(diver.sex?.name),
                 birthYear: Value(diver.birthYear),
               ),
@@ -411,6 +413,7 @@ class DiverRepository {
           divingSince: Value(diver.divingSince?.year),
           socialHandle: Value(diver.socialHandle),
           buddyCardShare: Value(diver.buddyCardShare),
+          emergencyTagShare: Value(diver.emergencyTagShare),
           sex: Value(diver.sex?.name),
           birthYear: Value(diver.birthYear),
         ),
@@ -988,6 +991,19 @@ class DiverRepository {
           await _idsOf('SELECT id FROM buddies WHERE diver_id = ?', [id]),
           now: DateTime.now().millisecondsSinceEpoch,
         );
+        // Surviving gear keeps who sold it, by name (issue #5140).
+        await clearEquipmentSellerCenterLinks(
+          _db,
+          _syncRepository,
+          centerIds,
+          now: DateTime.now().millisecondsSinceEpoch,
+        );
+        await clearEquipmentSellerBuddyLinks(
+          _db,
+          _syncRepository,
+          await _idsOf('SELECT id FROM buddies WHERE diver_id = ?', [id]),
+          now: DateTime.now().millisecondsSinceEpoch,
+        );
         await deleteDiverRows(_db, _syncRepository, id, diverLibrarySteps);
         // Custom site types go with their links, tombstoned: a link on
         // another diver's surviving site has no foreign key to cascade it.
@@ -1247,6 +1263,7 @@ class DiverRepository {
       divingSince: row.divingSince != null ? DateTime(row.divingSince!) : null,
       socialHandle: row.socialHandle,
       buddyCardShare: row.buddyCardShare,
+      emergencyTagShare: row.emergencyTagShare,
       // A name a newer build wrote reads as not given.
       sex: DiverSex.values.asNameMap()[row.sex],
       birthYear: row.birthYear,

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -13,6 +14,7 @@ import 'package:submersion/features/media/data/streaming/video_playback_plan.dar
 import 'package:submersion/features/media/presentation/providers/media_bytes_providers.dart';
 import 'package:submersion/features/media/presentation/providers/resolved_asset_providers.dart';
 import 'package:submersion/features/media/presentation/providers/species_media_providers.dart';
+import 'package:submersion/features/media/presentation/providers/url_tab_providers.dart';
 import 'package:submersion/features/media/presentation/providers/video_color_track_provider.dart';
 import 'package:submersion/features/media/presentation/providers/video_playback_providers.dart';
 import 'package:submersion/features/media/domain/value_objects/sighting_timing.dart';
@@ -24,15 +26,20 @@ import 'package:submersion/features/species_id/data/pack/species_pack_store.dart
 import 'package:submersion/features/species_id/data/repositories/identification_crop_repository.dart';
 import 'package:submersion/features/species_id/data/repositories/identification_embedding_repository.dart';
 import 'package:submersion/features/species_id/data/repositories/media_identification_repository.dart';
+import 'package:submersion/core/services/logger_service.dart';
 import 'package:submersion/features/species_id/data/services/auto_applier.dart';
 import 'package:submersion/features/species_id/domain/services/auto_apply_rules.dart';
 import 'package:submersion/features/species_id/data/services/identification_cleanup.dart';
 import 'package:submersion/features/species_id/data/services/identification_crop_store.dart';
 import 'package:submersion/features/species_id/data/services/media_identification_service.dart';
+import 'package:submersion/features/species_id/presentation/providers/box_limit_provider.dart';
 import 'package:submersion/features/species_id/data/services/named_crop_backfill.dart';
+import 'package:submersion/features/species_id/data/services/network_identification_image.dart';
 import 'package:submersion/features/species_id/data/services/naming_bars_fill.dart';
 import 'package:submersion/features/species_id/data/services/memory_readout.dart';
 import 'package:submersion/features/species_id/data/services/suggestion_acceptor.dart';
+import 'package:submersion/features/species_id/data/services/video_crop_capper.dart';
+import 'package:submersion/features/species_id/domain/services/video_crop_cap.dart';
 import 'package:submersion/features/species_id/data/services/video_identification_scan.dart';
 import 'package:submersion/features/species_id/domain/entities/media_identification.dart';
 import 'package:submersion/features/species_id/domain/entities/naming_level.dart';
@@ -301,6 +308,29 @@ Future<void> runIdentificationLaunchSteps(ProviderContainer container) async {
   );
   await fillIdentificationNamingBarsAtLaunch(container);
   await backfillNamedCropsAtLaunch(container);
+  await trimVideoCropsAtLaunch(container);
+}
+
+/// Trims every video this device analysed down to the crops it keeps
+/// (issue #5032): the clearest few of each species. After the backfill, so
+/// crops it moved into the logbook are counted. Only media holding more
+/// crops than one species may keep are read. Never throws.
+Future<void> trimVideoCropsAtLaunch(ProviderContainer container) async {
+  if (!marineLifeIdEnabled) return;
+  final identifications = container.read(mediaIdentificationRepositoryProvider);
+  final crops = container.read(identificationCropStoreProvider);
+  try {
+    await VideoCropCapper(
+      identifications: identifications,
+      crops: crops,
+      taggedSpecies: identifications.taggedSpecies,
+      deviceId: syncDeviceIdOrNull,
+    ).capAll(await crops.mediaWithMoreThan(videoCropsKept));
+  } on Object catch (e) {
+    LoggerService.forClass(
+      VideoCropCapper,
+    ).debug('Could not trim video crops at launch', error: e);
+  }
 }
 
 /// Moves the crops of named identifications this device analysed before
@@ -365,6 +395,7 @@ final Provider<MediaIdentificationService> mediaIdentificationServiceProvider =
         // stored flags, not the level the diver chose.
         namingLevel: () => awaitLevelInForce(ref.container),
         chosenLevel: () => ref.read(namingLevelNotifierProvider),
+        boxLimit: () => ref.read(boxLimitNotifierProvider),
       );
       ref.onDispose(service.dispose);
       return service;
@@ -412,7 +443,8 @@ final videoFileReaderProvider =
     );
 
 /// A readable file when the photo has one here; otherwise the bytes the
-/// viewer itself would show. Starts no download of its own beyond that.
+/// viewer itself would show; for a photo on the network, the photo fetched
+/// from the URL it is shown from.
 Future<IdentificationImage?> identificationImageOf(
   Ref ref,
   MediaItem item,
@@ -428,72 +460,103 @@ Future<IdentificationImage?> identificationImageOf(
     }
   }
   final resolved = await ref.read(mediaBytesProvider(item).future);
-  return resolved.isAvailable
-      ? IdentificationImage.bytes(resolved.bytes!)
-      : null;
+  if (resolved.isAvailable) return IdentificationImage.bytes(resolved.bytes!);
+  // A photo on the network (URL, manifest, Synology share) is fetched here
+  // with the viewer's credentials, kept in memory only (issue #5147).
+  final fetched = await fetchIdentificationBytes(
+    item,
+    fetch: (uri) => ref
+        .read(networkUrlResolverProvider)
+        .fetch(
+          uri,
+          maxBytes: kIdentificationFetchMaxBytes,
+          timeout: kIdentificationFetchTimeout,
+        ),
+  );
+  return fetched == null ? null : IdentificationImage.bytes(fetched);
 }
 
 /// What to offer for a photo, empty when the feature is off. Stored
 /// suggestions show whether or not a model is installed.
 final mediaSuggestionsProvider = FutureProvider.autoDispose
-    .family<List<SpeciesSuggestion>, String>((ref, mediaId) async {
-      if (!marineLifeLabelsShown) return const [];
-      final repository = ref.watch(mediaIdentificationRepositoryProvider);
-      ref.invalidateSelfWhen(repository.watchChanges());
-      ref.invalidateSelfWhen(repository.watchTagChanges());
-      final level = ref.watch(levelInForceProvider);
-      final chosen = ref.watch(namingLevelNotifierProvider);
-      return groupSuggestions(
-        await identificationsAtLevel(
-          repository,
-          mediaId,
-          level,
-          chosen: chosen,
-        ),
-        await repository.taggedSpecies(mediaId),
-      );
-    });
+    .family<List<SpeciesSuggestion>, String>(readMediaSuggestions);
+
+/// The body of [mediaSuggestionsProvider], also read by the Identify viewer's scope
+/// (issue #5122), where it reads that session's stores.
+Future<List<SpeciesSuggestion>> readMediaSuggestions(
+  Ref ref,
+  String mediaId,
+) async {
+  if (!marineLifeLabelsShown) return const [];
+  final repository = ref.watch(mediaIdentificationRepositoryProvider);
+  ref.invalidateSelfWhen(repository.watchChanges());
+  ref.invalidateSelfWhen(repository.watchTagChanges());
+  final level = ref.watch(levelInForceProvider);
+  final chosen = ref.watch(namingLevelNotifierProvider);
+  return groupSuggestions(
+    await identificationsAtLevel(repository, mediaId, level, chosen: chosen),
+    await repository.taggedSpecies(mediaId),
+  );
+}
 
 /// How far the scan of a video has got, 0 to 1, while it is being
 /// scanned; null otherwise (issue #4675).
 final mediaIdentificationProgressProvider = StreamProvider.autoDispose
-    .family<double?, String>((ref, mediaId) async* {
-      final service = ref.watch(mediaIdentificationServiceProvider);
-      yield service.progressOf(mediaId);
-      await for (final _ in service.watchActivity()) {
-        yield service.progressOf(mediaId);
-      }
-    });
+    .family<double?, String>(watchMediaIdentificationProgress);
+
+/// The body of [mediaIdentificationProgressProvider], also read by the Identify viewer's scope
+/// (issue #5122), where it reads that session's stores.
+Stream<double?> watchMediaIdentificationProgress(
+  Ref ref,
+  String mediaId,
+) async* {
+  final service = ref.watch(mediaIdentificationServiceProvider);
+  yield service.progressOf(mediaId);
+  await for (final _ in service.watchActivity()) {
+    yield service.progressOf(mediaId);
+  }
+}
 
 /// The animals followed through a video, for the labels over it (issue
 /// #4675). Empty when the feature is off.
 final videoTracksProvider = FutureProvider.autoDispose
-    .family<List<MediaIdentification>, String>((ref, mediaId) async {
-      if (!marineLifeLabelsShown) return const [];
-      final repository = ref.watch(mediaIdentificationRepositoryProvider);
-      ref.invalidateSelfWhen(repository.watchChanges());
-      final level = ref.watch(levelInForceProvider);
-      final chosen = ref.watch(namingLevelNotifierProvider);
-      return [
-        for (final i in await identificationsAtLevel(
-          repository,
-          mediaId,
-          level,
-          chosen: chosen,
-        ))
-          if (i.isTrack) i,
-      ];
-    });
+    .family<List<MediaIdentification>, String>(readVideoTracks);
+
+/// The body of [videoTracksProvider], also read by the Identify viewer's scope
+/// (issue #5122), where it reads that session's stores.
+Future<List<MediaIdentification>> readVideoTracks(
+  Ref ref,
+  String mediaId,
+) async {
+  if (!marineLifeLabelsShown) return const [];
+  final repository = ref.watch(mediaIdentificationRepositoryProvider);
+  ref.invalidateSelfWhen(repository.watchChanges());
+  final level = ref.watch(levelInForceProvider);
+  final chosen = ref.watch(namingLevelNotifierProvider);
+  return [
+    for (final i in await identificationsAtLevel(
+      repository,
+      mediaId,
+      level,
+      chosen: chosen,
+    ))
+      if (i.isTrack) i,
+  ];
+}
 
 /// Whether the photo is being analysed, or waiting to be.
 final mediaIdentificationBusyProvider = StreamProvider.autoDispose
-    .family<bool, String>((ref, mediaId) async* {
-      final service = ref.watch(mediaIdentificationServiceProvider);
-      yield service.isBusy(mediaId);
-      await for (final _ in service.watchActivity()) {
-        yield service.isBusy(mediaId);
-      }
-    });
+    .family<bool, String>(watchMediaIdentificationBusy);
+
+/// The body of [mediaIdentificationBusyProvider], also read by the Identify viewer's scope
+/// (issue #5122), where it reads that session's stores.
+Stream<bool> watchMediaIdentificationBusy(Ref ref, String mediaId) async* {
+  final service = ref.watch(mediaIdentificationServiceProvider);
+  yield service.isBusy(mediaId);
+  await for (final _ in service.watchActivity()) {
+    yield service.isBusy(mediaId);
+  }
+}
 
 /// Tags confident matches with no tap, when the setting is on (issue
 /// #4727).
@@ -531,19 +594,69 @@ final identificationCropProvider = FutureProvider.autoDispose
     .family<
       IdentificationCropImage?,
       (String mediaId, String identificationId)
-    >((ref, key) async {
-      final store = ref.watch(identificationCropStoreProvider);
-      final table = ref.watch(identificationCropRepositoryProvider);
-      ref.invalidateSelfWhen(store.watchChanges().where((id) => id == key.$1));
-      final crop = await store.read(key.$1, key.$2);
-      // A synced crop is written once, so only one still to come is waited
-      // for: a sync bringing other crops must not read this one again and
-      // have its picture decoded and drawn anew.
-      if (crop == null && ref.mounted) {
-        ref.invalidateSelfWhen(table.watchChanges());
-      }
-      return crop;
-    });
+    >(readIdentificationCrop);
+
+/// The body of [identificationCropProvider], also read by the Identify viewer's scope
+/// (issue #5122), where it reads that session's stores.
+Future<IdentificationCropImage?> readIdentificationCrop(
+  Ref ref,
+  (String mediaId, String identificationId) key,
+) async {
+  final store = ref.watch(identificationCropStoreProvider);
+  final table = ref.watch(identificationCropRepositoryProvider);
+  ref.invalidateSelfWhen(store.watchChanges().where((id) => id == key.$1));
+  final crop = await store.read(key.$1, key.$2);
+  if (crop != null || !ref.mounted) return crop;
+  // A synced crop is written once, so only one still to come is waited
+  // for: a sync bringing other crops must not read this one again and
+  // have its picture decoded and drawn anew.
+  ref.invalidateSelfWhen(table.watchChanges());
+  // A video keeps only a few crops of each species (issue #5032): a
+  // dropped one shows the largest kept crop of its group instead.
+  final repository = ref.read(mediaIdentificationRepositoryProvider);
+  final rows = await _rowsWithoutPaths(repository, key.$1);
+  final row = rows.firstWhereOrNull((i) => i.id == key.$2);
+  if (row == null || !row.isTrack || !ref.mounted) return null;
+  // Its tags tell a track the diver accepted as another species, which
+  // falls back within that species, as the cap ranks it.
+  final tags = await repository.taggedSpecies(key.$1);
+  if (!ref.mounted) return null;
+  final present = await ref.watch(presentCropIdsProvider(key.$1).future);
+  final standIn = keptStandIn(rows, row, present, tags: tags);
+  if (standIn == null) return null;
+  return store.read(key.$1, standIn.id);
+}
+
+/// The identifications of a media item that have a crop on this device, a
+/// file or a synced one (issue #5032): a video keeps only a few of each
+/// species.
+final presentCropIdsProvider = FutureProvider.autoDispose
+    .family<Set<String>, String>(readPresentCropIds);
+
+/// The body of [presentCropIdsProvider], also read by the Identify viewer's scope
+/// (issue #5122), where it reads that session's stores.
+Future<Set<String>> readPresentCropIds(Ref ref, String mediaId) async {
+  final store = ref.watch(identificationCropStoreProvider);
+  final repository = ref.watch(mediaIdentificationRepositoryProvider);
+  ref.invalidateSelfWhen(store.watchChanges().where((id) => id == mediaId));
+  ref.invalidateSelfWhen(
+    ref.watch(identificationCropRepositoryProvider).watchChanges(),
+  );
+  final rows = await _rowsWithoutPaths(repository, mediaId);
+  return store.presentAmong(mediaId, [for (final i in rows) i.id]);
+}
+
+/// [mediaId]'s identifications without their track paths, which only the
+/// labels over a playing video need.
+Future<List<MediaIdentification>> _rowsWithoutPaths(
+  MediaIdentificationRepository repository,
+  String mediaId,
+) async {
+  final (_, rows) = await repository.forMediaIdsWithRuns([
+    mediaId,
+  ], withPaths: false);
+  return rows[mediaId] ?? const [];
+}
 
 /// How many identifications the open logbook keeps.
 final identificationCountProvider = FutureProvider.autoDispose<int>((ref) {

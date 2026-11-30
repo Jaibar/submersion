@@ -27,6 +27,7 @@ Future<MockSettingsNotifier> _pump(
   AppSettings? initial,
   Widget page = const HomeAppearancePage(),
   double width = 800,
+  double textScale = 1,
 }) async {
   tester.view.physicalSize = Size(width, 900);
   tester.view.devicePixelRatio = 1;
@@ -41,6 +42,12 @@ Future<MockSettingsNotifier> _pump(
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: page,
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
       ),
     ),
   );
@@ -275,5 +282,13 @@ void main() {
       isNot(contains('deepestThisYear')),
     );
     expect(notifier.state.hiddenHomeKeyNumbers, contains('avgDepth'));
+  });
+
+  testWidgets('Settings > Home has no Header section', (tester) async {
+    await _pump(tester);
+    expect(find.text('Header'), findsNothing);
+    expect(find.text('Compact'), findsNothing);
+    expect(find.text('Banner'), findsNothing);
+    expect(find.text('Phone width'), findsNothing);
   });
 }

@@ -11,8 +11,10 @@ import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/constants/enums.dart';
 import 'package:submersion/core/constants/profile_metrics.dart';
 import 'package:submersion/features/dive_log/presentation/info/dive_profile_info.dart';
+import 'package:submersion/features/dive_log/presentation/providers/species_profile_providers.dart';
 import 'package:submersion/features/dive_log/presentation/utils/chart_drag_crossing.dart';
 import 'package:submersion/features/dive_log/presentation/utils/gas_switch_format.dart';
+import 'package:submersion/features/dive_log/presentation/utils/mini_profile_geometry.dart';
 import 'package:submersion/features/dive_log/presentation/utils/profile_time_domain.dart';
 import 'package:submersion/features/dive_log/presentation/utils/gtr_format.dart';
 import 'package:submersion/core/deco/ascent_rate_calculator.dart';
@@ -20,6 +22,7 @@ import 'package:submersion/core/deco/entities/dive_environment.dart';
 import 'package:submersion/core/deco/gas_switch/gas_switch_efficiency.dart';
 import 'package:submersion/core/utils/minutes_seconds.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/species_profile_overlay.dart';
 import 'package:submersion/features/gas_calculators/presentation/providers/icd_calculator_providers.dart'
     show icdWarningsEnabledProvider;
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
@@ -43,13 +46,15 @@ import 'package:submersion/features/dive_log/presentation/widgets/dive_profile_l
 import 'package:submersion/features/dive_log/presentation/widgets/legend_candidates.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_decimator.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_plot_frame.dart';
-import 'package:submersion/features/dive_log/presentation/widgets/profile_avelo_lines.dart';
-import 'package:submersion/features/dive_log/presentation/widgets/profile_avelo_readout.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/profile_sample_lines.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/profile_sample_readout.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_buoyancy_line.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_metric_band.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_metric_bands.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_bar_window.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/ascent_rate_bar_overlay.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/ascent_rate_axis_labels.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/ascent_rate_axis_scale.dart';
 import 'package:submersion/core/constants/o2_cell_unit.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/o2_cell_readout.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/o2_cell_spread.dart';
@@ -57,6 +62,8 @@ import 'package:submersion/features/dive_log/presentation/widgets/profile_cursor
 import 'package:submersion/features/dive_log/presentation/widgets/partial_pressure_line_builders.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_metric_line_builders.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_right_axis_metric_labels.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/profile_right_axis_resolver.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/right_axis_metric_menu.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_right_axis_tick_format.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/tank_line_builders.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/annotation_marker_label.dart';
@@ -480,6 +487,10 @@ class DiveProfileChart extends ConsumerStatefulWidget {
   /// instant ranges inflate to a minimum on-screen width.
   final ProfileHighlightRange? highlightRange;
 
+  /// The species selected in the Marine life card (issue #5092): bands for
+  /// the stretches it was in view and dots for its moments, in its colour.
+  final SpeciesProfileHighlight? speciesHighlight;
+
   /// Ranges drawn as plain bands behind [highlightRange], without edge
   /// lines, and only while the O2 cell overlay is on: the cell divergence
   /// runs from the dive's sensor summary (condition phase 2).
@@ -902,6 +913,7 @@ class DiveProfileChart extends ConsumerStatefulWidget {
     this.highlightedTimestamp,
     this.playbackIsPlaying = false,
     this.highlightRange,
+    this.speciesHighlight,
     this.secondaryRanges = const [],
     this.safetyFindings,
     this.selectedSafetyFindingId,
@@ -1017,6 +1029,11 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
   /// instead of the full depth axis. Mirrors the legend session state; read by
   /// [_metricBand] from both build() and _buildChart().
   bool _metricsFollowViewport = false;
+
+  /// Whether zooming scales the time axis alone, keeping the whole depth range
+  /// (issue #5069). Mirrors the legend session state; read by [_zoomBy] from
+  /// gesture callbacks as well as build().
+  bool _zoomTimeOnly = false;
   bool _showPpO2 = false;
   bool _showPpN2 = false;
   bool _showPpHe = false;
@@ -1034,6 +1051,8 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
   bool _showAveloBuoyancy = false;
   bool _showAveloGasRemaining = false;
   bool _showComputerRmv = false;
+  // The trim angle the computer logged (#5098).
+  bool _showTrim = false;
   bool _showLateGasSwitches = true;
   bool _showCounterdiffusion = false;
   bool _counterdiffusionShowAll = false;
@@ -1307,6 +1326,13 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _zoomNotifier.value = value.zoom;
     widget.onViewportChanged?.call(value);
   }
+
+  // The metric the right axis shows (no hover), for the chart options'
+  // Right axis row (issue #5069). A notifier, not a config value: the options
+  // dialog stays open across picks and would otherwise show the axis as it
+  // was when it opened. Updated after the frame that resolves it.
+  final ValueNotifier<ProfileRightAxisMetric?> _shownRightAxisMetric =
+      ValueNotifier(null);
 
   // The zoom level alone, for what sits outside the plot (the legend's zoom
   // controls, the zoom hint): a pan leaves it unchanged and notifies nobody.
@@ -1843,6 +1869,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _legendSnapshot?.release(this);
     _viewportNotifier.dispose();
     _zoomNotifier.dispose();
+    _shownRightAxisMetric.dispose();
     _plotPointerTick.dispose();
     super.dispose();
   }
@@ -2611,14 +2638,15 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       );
     }
 
-    // The computer's Avelo values (issue #4664), shown once enabled on a
-    // dive that carries them.
+    // The computer's Avelo values and trim angle (issues #4664, #5098),
+    // shown once enabled on a dive that carries them.
     rows.addAll(
-      aveloReadoutRows(
+      sampleLineReadoutRows(
         // The readout's own point: on the surface lead-in it is the
         // synthetic surface sample, which carries no Avelo values.
         point: point,
-        shown: (metric) => _aveloShown(metric) && _hasDataForMetric(metric),
+        shown: (metric) =>
+            _sampleLineShown(metric) && _hasDataForMetric(metric),
         l10n: l10n,
         units: units,
         direction: Directionality.of(context),
@@ -3139,6 +3167,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _showAveloBuoyancy = false;
     _showAveloGasRemaining = false;
     _showComputerRmv = false;
+    _showTrim = false;
     _showCns = false;
     _showOtu = false;
     _showPressure = true;
@@ -3168,13 +3197,22 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     widget.onTimeSelected?.call(seconds);
   }
 
+  /// [vp] zoomed by [factor] about the focal fractions: time alone in Time
+  /// only (issue #5069), else both axes.
+  ChartViewport _zoomBy(
+    ChartViewport vp,
+    double focalX,
+    double focalY,
+    double factor,
+  ) => vp.zoomedAt(focalX, focalY, factor, timeOnly: _zoomTimeOnly);
+
   // Buttons have no cursor, so they zoom about the visible center.
   void _zoomIn() {
-    _viewport = _viewport.zoomedAt(0.5, 0.5, 1.5);
+    _viewport = _zoomBy(_viewport, 0.5, 0.5, 1.5);
   }
 
   void _zoomOut() {
-    _viewport = _viewport.zoomedAt(0.5, 0.5, 1 / 1.5);
+    _viewport = _zoomBy(_viewport, 0.5, 0.5, 1 / 1.5);
   }
 
   @override
@@ -3210,6 +3248,16 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
 
     // Watch legend state from provider
     final legendState = ref.watch(profileLegendProvider);
+    // Turning Time only on while zoomed keeps the time window and gives depth
+    // its whole range back (issue #5069).
+    ref.listen(profileLegendProvider.select((s) => s.zoomTimeOnly), (
+      previous,
+      timeOnly,
+    ) {
+      if (timeOnly && previous != true) {
+        _viewport = _viewport.withFullDepth();
+      }
+    });
 
     // Sync local state with provider for backward compatibility
     // This allows the chart rendering logic to continue using local state
@@ -3242,6 +3290,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     // (see _syncBarSignatures), or a mode flip would key bars on the outgoing
     // band.
     _metricsFollowViewport = legendState.metricsFollowViewport;
+    _zoomTimeOnly = legendState.zoomTimeOnly;
     // Sync advanced deco/gas toggles
     _showNdl = legendState.showNdl;
     _showPpO2 = legendState.showPpO2;
@@ -3260,6 +3309,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _showAveloBuoyancy = legendState.showAveloBuoyancy;
     _showAveloGasRemaining = legendState.showAveloGasRemaining;
     _showComputerRmv = legendState.showComputerRmv;
+    _showTrim = legendState.showTrim;
     _showCns = legendState.showCns;
     _showOtu = legendState.showOtu;
     // Sync per-tank pressure visibility. Replace rather than merge: the
@@ -3355,6 +3405,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
         ProfileRightAxisMetric.aveloGasRemaining,
       ),
       hasComputerRmv: _hasDataForMetric(ProfileRightAxisMetric.computerRmv),
+      hasTrim: _hasDataForMetric(ProfileRightAxisMetric.trim),
       hasGfData: hasGfData,
       hasSurfaceGfData: hasSurfaceGfData,
       hasMeanDepthData: hasMeanDepthData,
@@ -3362,7 +3413,19 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       hasGtrData: hasGtrData,
       hasCnsData: hasCnsData,
       hasOtuData: hasOtuData,
+      rightAxisChoices: _rightAxisChoices(),
+      shownRightAxisMetric: _shownRightAxisMetric,
     );
+    final shownRightAxis = switch (_preferredRightAxisMetric) {
+      final preferred? => _getEffectiveRightAxisMetric(preferred),
+      null => null,
+    };
+    if (shownRightAxis != _shownRightAxisMetric.value) {
+      // Not during build: the open options dialog listens to it.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _shownRightAxisMetric.value = shownRightAxis;
+      });
+    }
 
     // The card header's info icon lists the overlays drawn here.
     final snapshot = ProfileLegendSnapshotScope.maybeOf(context);
@@ -3508,7 +3571,8 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
             top: insets.top,
             bottom: insets.bottom,
           );
-          _viewport = _viewport.zoomedAt(
+          _viewport = _zoomBy(
+            _viewport,
             focal.fx,
             focal.fy,
             math.pow(2, zoomDelta).toDouble(),
@@ -3622,7 +3686,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                 final d = event.localPosition - prev;
                 _viewport = _viewport.pannedBy(
                   -d.dx / plotW / _viewport.zoom,
-                  -d.dy / plotH / _viewport.zoom,
+                  -d.dy / plotH / _viewport.zoomY,
                 );
               },
               onPointerUp: (event) {
@@ -3723,7 +3787,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                     bottom: insets.bottom,
                   );
                   final factor = event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1;
-                  _viewport = _viewport.zoomedAt(focal.fx, focal.fy, factor);
+                  _viewport = _zoomBy(_viewport, focal.fx, focal.fy, factor);
                 }
               },
               onPointerHover: (event) {
@@ -3852,9 +3916,9 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     );
     final scale =
         (p0 - p1).distance.clamp(1.0, double.infinity) / _pinchStartDistance;
-    var vp = _gestureStartViewport.zoomedAt(focal.fx, focal.fy, scale);
+    var vp = _zoomBy(_gestureStartViewport, focal.fx, focal.fy, scale);
     final panPx = (p0 + p1) / 2 - _pinchStartFocal;
-    vp = vp.pannedBy(-panPx.dx / plotW / vp.zoom, -panPx.dy / plotH / vp.zoom);
+    vp = vp.pannedBy(-panPx.dx / plotW / vp.zoom, -panPx.dy / plotH / vp.zoomY);
     _viewport = vp;
   }
 
@@ -3880,7 +3944,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       top: insets.top,
       bottom: insets.bottom,
     );
-    _viewport = _viewport.zoomedAt(focal.fx, focal.fy, 2.0);
+    _viewport = _zoomBy(_viewport, focal.fx, focal.fy, 2.0);
   }
 
   Widget _buildEmptyState(BuildContext context) {
@@ -4122,6 +4186,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       commonSig,
       identityHashCode(widget.markers),
       identityHashCode(widget.tankPressures),
+      identityHashCode(widget.speciesHighlight),
     ]);
     _overlaysSig = _sigOf([commonSig, identityHashCode(widget.overlays)]);
   }
@@ -4240,6 +4305,14 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     // the band (issue #3892).
     final rightAxisIsDepthScale =
         effectiveRightAxisMetric == ProfileRightAxisMetric.meanDepth;
+    // Ascent rate labels its bars' own scale, fixed to the plot: zero at the
+    // middle, the saturation rate at the edges (issue #5069). Its labels are
+    // the AscentRateAxisLabels overlay; fl_chart only reserves the gutter.
+    final rightAxisIsAscentRate =
+        effectiveRightAxisMetric == ProfileRightAxisMetric.ascentRate;
+    final ascentRateMaxAbs = rightAxisIsAscentRate
+        ? _ascentRateAxisRange(widget.ascentRates)?.max
+        : null;
     // Axis values are negated display-unit depths (surface at 0).
     String depthTickLabel(double axisValue) => '${(-axisValue).toInt()}';
 
@@ -4443,13 +4516,27 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
           final neutralRule = buoyancyRange == null
               ? const <LineChartBarData>[]
               : [_buildNeutralRule(metricBand, buoyancyRange)];
+          // The trim line's dashed flat rule at 0 degrees (#5098), only on
+          // the trim axis: under another metric's axis it would be an
+          // unlabelled line.
+          final trimRange =
+              _sampleLineShown(ProfileRightAxisMetric.trim) &&
+                  effectiveRightAxisMetric == ProfileRightAxisMetric.trim
+              ? sampleLineCurveRange(
+                  ProfileRightAxisMetric.trim,
+                  _sampleCurveOf(ProfileRightAxisMetric.trim),
+                )
+              : null;
+          final flatRule = trimRange == null
+              ? const <LineChartBarData>[]
+              : [_buildNeutralRule(metricBand, trimRange)];
 
-          // The three Avelo lines (if showing), straight from the samples
-          // (#4664).
+          // The three Avelo lines and the trim line (if showing), straight
+          // from the samples (#4664, #5098).
           final aveloLines = [
-            for (final metric in aveloLineMetrics)
-              if (_aveloShown(metric))
-                if (_buildAveloLine(metric, metricBand) case final bar?)
+            for (final metric in computerSampleLineMetrics)
+              if (_sampleLineShown(metric))
+                if (_buildSampleLine(metric, metricBand) case final bar?)
                   (bar: bar, tag: metric),
           ];
 
@@ -4473,6 +4560,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
             ..._tagAll(cnsLines, ProfileRightAxisMetric.cns),
             ..._tagAll(otuLines, ProfileRightAxisMetric.otu),
             ..._tagAll(neutralRule, null),
+            ..._tagAll(flatRule, null),
             ..._tagAll(buoyancyLines, ProfileRightAxisMetric.buoyancy),
             ...aveloLines,
           ];
@@ -4486,7 +4574,13 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
             minPressure: minPressure,
             maxPressure: maxPressure,
           );
-          return _tagAll(markerLines, null);
+          // The selected species' moments (issue #5092), dots like these.
+          final speciesDots = speciesMomentDots(
+            widget.speciesHighlight,
+            y: (meters) => -units.convertDepth(meters),
+            ring: backdropColorOf(context),
+          );
+          return _tagAll([...markerLines, ?speciesDots], null);
         }),
         ..._barsCache.series('overlays', _overlaysSig, () {
           // Overlaid comparison sources — LAST, so depth bars keep
@@ -4743,11 +4837,19 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                       effectiveRightAxisMetric != null &&
                       rightAxisRange != null,
                   reservedSize: DiveProfileChart.rightAxisSize(availableWidth),
-                  interval: rightAxisIsDepthScale ? depthInterval : null,
+                  interval: rightAxisIsDepthScale || ascentRateMaxAbs != null
+                      ? depthInterval
+                      : null,
                   getTitlesWidget: (value, meta) {
                     if (effectiveRightAxisMetric == null ||
                         rightAxisRange == null) {
                       return const SizedBox();
+                    }
+                    // Ascent rate's labels are an overlay at fixed plot
+                    // fractions (AscentRateAxisLabels); fl_chart only keeps
+                    // the gutter reserved.
+                    if (ascentRateMaxAbs != null) {
+                      return const SizedBox.shrink();
                     }
                     // Suppress interval ticks too close to the min boundary
                     final distToMin = (value - meta.min).abs();
@@ -4841,6 +4943,11 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                 ...buildHighlightRangeLines(
                   highlightSpan,
                   widget.highlightRange?.color,
+                ),
+                ...speciesMomentLines(
+                  widget.speciesHighlight,
+                  visibleMinX: visibleMinX,
+                  visibleMaxX: visibleMaxX,
                 ),
                 if (_showCounterdiffusion)
                   ...icdSwitchMarkerLines(
@@ -5068,24 +5175,6 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                     : (nearestTag is O2CellMetric
                           ? ProfileRightAxisMetric.o2CellMv
                           : null);
-                final newHoverMetric = !rightAxisExplicitlyHidden
-                    ? nearestAxisMetric
-                    : null;
-                final newHighlightedBarIndex = nearestTag != null
-                    ? nearestBarIndex
-                    : null;
-                if (newHoverMetric != _hoverRightAxisMetric ||
-                    newHighlightedBarIndex != _hoverHighlightedBarIndex ||
-                    nearestTag != _hoverHighlightedMetric) {
-                  _updatePlot(() {
-                    _hoverRightAxisMetric = newHoverMetric;
-                    _hoverHighlightedBarIndex = newHighlightedBarIndex;
-                    _hoverHighlightedMetric = newHighlightedBarIndex != null
-                        ? nearestTag
-                        : null;
-                  });
-                }
-
                 // Ascent/descent rate bars have no fl_chart bar of their own
                 // (see AscentRateBarOverlay), so they cannot be tagged into
                 // lineMetricTags above; light up only when the cursor is
@@ -5134,6 +5223,28 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                     () => _hoveredAscentRateTimestamp =
                         hoveredAscentRateTimestamp,
                   );
+                }
+                // A hovered bar drives the axis as a tagged line does (issue
+                // #5069), unless a line is nearer.
+                final newHoverMetric = !rightAxisExplicitlyHidden
+                    ? (nearestAxisMetric ??
+                          (hoveredAscentRateTimestamp != null
+                              ? ProfileRightAxisMetric.ascentRate
+                              : null))
+                    : null;
+                final newHighlightedBarIndex = nearestTag != null
+                    ? nearestBarIndex
+                    : null;
+                if (newHoverMetric != _hoverRightAxisMetric ||
+                    newHighlightedBarIndex != _hoverHighlightedBarIndex ||
+                    nearestTag != _hoverHighlightedMetric) {
+                  _updatePlot(() {
+                    _hoverRightAxisMetric = newHoverMetric;
+                    _hoverHighlightedBarIndex = newHighlightedBarIndex;
+                    _hoverHighlightedMetric = newHighlightedBarIndex != null
+                        ? nearestTag
+                        : null;
+                  });
                 }
 
                 // Deco stop focus dot: positioned from the resolved touch
@@ -5399,6 +5510,21 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
               highlightedTimestamp: _hoveredAscentRateTimestamp,
             ),
           ),
+        // The ascent-rate axis labels, fixed to the plot like the bars they
+        // read (issue #5069).
+        if (ascentRateMaxAbs != null)
+          Positioned.fill(
+            child: AscentRateAxisLabels(
+              labels: ascentRateAxisLabels(ascentRateMaxAbs, units),
+              insets: plotInsets,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: _palette.rightAxisColor(
+                  ProfileRightAxisMetric.ascentRate,
+                  singleTank: _isSingleTankDive,
+                ),
+              ),
+            ),
+          ),
         // Deco stop focus dot: a widget layer positioned from the resolved
         // touch (see [_decoStopTouchIndex]) rather than fl_chart's own
         // touched-spot indicator, which is suppressed for this bar
@@ -5617,6 +5743,18 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     ];
   }
 
+  /// The metrics the right axis can show on this dive, each with its line's
+  /// colour: those with data. The axis menu and the chart options' Right axis
+  /// row both list these (issue #5069).
+  List<RightAxisChoice> _rightAxisChoices() => [
+    for (final metric in ProfileRightAxisMetric.values)
+      if (_hasDataForMetric(metric))
+        (
+          metric: metric,
+          color: _palette.rightAxisColor(metric, singleTank: _isSingleTankDive),
+        ),
+  ];
+
   /// Show popup menu for selecting right axis metric
   void _showRightAxisMetricSelector(
     BuildContext context,
@@ -5624,134 +5762,21 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     ProfileRightAxisMetric currentMetric,
   ) {
     final legendNotifier = ref.read(profileLegendProvider.notifier);
-
-    // Build list of metrics grouped by category
-    final menuItems = <PopupMenuEntry<ProfileRightAxisMetric?>>[];
-
-    // Add "None" option to hide the axis.
-    // Use onTap instead of relying on the menu return value, because
-    // showMenu returns null both for "None" (value: null) and for
-    // dismissing the menu — we can't distinguish them otherwise.
-    menuItems.add(
-      PopupMenuItem<ProfileRightAxisMetric?>(
-        value: null,
-        onTap: () => legendNotifier.hideRightAxis(),
-        child: Row(
-          children: [
-            Icon(
-              Icons.visibility_off,
-              size: 16,
-              color: colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 8),
-            Text(context.l10n.diveLog_profile_rightAxis_none),
-          ],
-        ),
-      ),
-    );
-    menuItems.add(const PopupMenuDivider());
-
-    // Group metrics by category
-    for (final category in ProfileMetricCategory.values) {
-      final metricsInCategory = category.metrics;
-      final availableMetrics = metricsInCategory
-          .where(
-            (m) =>
-                // Ascent rate is drawn by AscentRateBarOverlay (bars from the
-                // plot's centre, gated on its own legend toggle), not as a
-                // LineChartBarData against this axis's scale -- selecting it
-                // here would show a scale with no traceable line against it.
-                m != ProfileRightAxisMetric.ascentRate && _hasDataForMetric(m),
-          )
-          .toList();
-
-      if (availableMetrics.isEmpty) continue;
-
-      // Add divider before category (except first)
-      if (menuItems.length > 2) {
-        menuItems.add(const PopupMenuDivider());
-      }
-
-      // Add category header
-      menuItems.add(
-        PopupMenuItem<ProfileRightAxisMetric?>(
-          enabled: false,
-          height: 32,
-          child: Text(
-            profileMetricCategoryName(context.l10n, category),
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ),
-      );
-
-      // Add metrics in this category
-      for (final metric in availableMetrics) {
-        final isSelected = metric == currentMetric;
-        final metricColor = _palette.rightAxisColor(
-          metric,
-          singleTank: _isSingleTankDive,
-        );
-
-        menuItems.add(
-          PopupMenuItem<ProfileRightAxisMetric?>(
-            value: metric,
-            child: Row(
-              children: [
-                Icon(
-                  isSelected ? Icons.check : Icons.show_chart,
-                  size: 16,
-                  color: isSelected
-                      ? metricColor
-                      : colorScheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 12,
-                  height: 3,
-                  decoration: BoxDecoration(
-                    color: metricColor,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  profileMetricName(context.l10n, metric),
-                  style: TextStyle(
-                    fontWeight: isSelected
-                        ? FontWeight.bold
-                        : FontWeight.normal,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      }
-    }
-
-    // Show the popup menu
-    final RenderBox renderBox = context.findRenderObject() as RenderBox;
+    final renderBox = context.findRenderObject()! as RenderBox;
     final offset = renderBox.localToGlobal(Offset.zero);
-
-    showMenu<ProfileRightAxisMetric?>(
-      context: context,
+    showRightAxisMetricMenu(
+      context,
       position: RelativeRect.fromLTRB(
         offset.dx + renderBox.size.width - 200,
         offset.dy,
         offset.dx + renderBox.size.width,
         offset.dy + renderBox.size.height,
       ),
-      items: menuItems,
-    ).then((selectedMetric) {
-      // "None" is handled via onTap on its PopupMenuItem.
-      // Here we only handle actual metric selections (non-null).
-      if (selectedMetric != null) {
-        legendNotifier.setRightAxisMetric(selectedMetric);
-      }
-    });
+      choices: _rightAxisChoices(),
+      current: currentMetric,
+      onPick: legendNotifier.setRightAxisMetric,
+      onNone: legendNotifier.hideRightAxis,
+    );
   }
 
   /// Build depth line segments for the active source ([widget.profile]).
@@ -7423,46 +7448,44 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _seriesGetsLeadIn,
   );
 
-  /// Build the gas time remaining line.
-  ///
-  /// Null samples are where the computer (or the calculation) blanked the
-  /// value, so the line breaks there instead of dropping to zero. No surface
-  /// lead-in: GTR is blank on the surface by definition.
-  /// [metric]'s Avelo curve, read once per profile: the decimation cache is
-  /// keyed by the curve's identity and kept until the profile or viewport
-  /// changes, so a fresh list on every rebuild would never hit it and would
-  /// pile up in it.
-  List<double?> _aveloCurveOf(ProfileRightAxisMetric metric) {
-    if (!identical(_aveloCurvesProfile, widget.profile)) {
-      _aveloCurves.clear();
-      _aveloCurvesProfile = widget.profile;
+  /// [metric]'s per-sample curve, read once per profile: the decimation
+  /// cache is keyed by the curve's identity and kept until the profile or
+  /// viewport changes, so a fresh list on every rebuild would never hit it
+  /// and would pile up in it.
+  List<double?> _sampleCurveOf(ProfileRightAxisMetric metric) {
+    if (!identical(_sampleCurvesProfile, widget.profile)) {
+      _sampleCurves.clear();
+      _sampleCurvesProfile = widget.profile;
     }
-    return _aveloCurves.putIfAbsent(
+    return _sampleCurves.putIfAbsent(
       metric,
-      () => aveloCurve(metric, widget.profile),
+      () => sampleLineCurve(metric, widget.profile),
     );
   }
 
-  final Map<ProfileRightAxisMetric, List<double?>> _aveloCurves = {};
-  List<DiveProfilePoint>? _aveloCurvesProfile;
+  final Map<ProfileRightAxisMetric, List<double?>> _sampleCurves = {};
+  List<DiveProfilePoint>? _sampleCurvesProfile;
 
-  /// Whether the legend has [metric], one of the Avelo lines, switched on.
-  bool _aveloShown(ProfileRightAxisMetric metric) => switch (metric) {
+  /// Whether the legend has [metric], one of the
+  /// [computerSampleLineMetrics], switched on.
+  bool _sampleLineShown(ProfileRightAxisMetric metric) => switch (metric) {
     ProfileRightAxisMetric.aveloBuoyancy => _showAveloBuoyancy,
     ProfileRightAxisMetric.aveloGasRemaining => _showAveloGasRemaining,
+    ProfileRightAxisMetric.trim => _showTrim,
     _ => _showComputerRmv,
   };
 
-  /// One Avelo line (issue #4664), decimated like the other nullable lines,
-  /// or null when the dive has nothing to draw for [metric].
-  LineChartBarData? _buildAveloLine(
+  /// One per-sample line (an Avelo line, #4664, or trim, #5098), decimated
+  /// like the other nullable lines, or null when the dive has nothing to
+  /// draw for [metric].
+  LineChartBarData? _buildSampleLine(
     ProfileRightAxisMetric metric,
     MetricBand band,
   ) {
-    final curve = _aveloCurveOf(metric);
-    final range = aveloCurveRange(metric, curve);
+    final curve = _sampleCurveOf(metric);
+    final range = sampleLineCurveRange(metric, curve);
     if (range == null) return null;
-    return buildAveloLine(
+    return buildSampleLine(
       color: _palette.rightAxisColor(metric),
       band: band,
       curve: curve,
@@ -7472,6 +7495,11 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     );
   }
 
+  /// Build the gas time remaining line.
+  ///
+  /// Null samples are where the computer (or the calculation) blanked the
+  /// value, so the line breaks there instead of dropping to zero. No surface
+  /// lead-in: GTR is blank on the surface by definition.
   LineChartBarData _buildGtrLine(MetricBand band) => buildGtrLine(
     _metricColor(ProfileMetric.gtr),
     band,
@@ -7718,6 +7746,14 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
         );
       }
     }
+    // The selected species (issue #5092), under a selected finding.
+    annotations.addAll(
+      speciesHighlightBands(
+        widget.speciesHighlight,
+        visibleMinX: visibleMinX,
+        visibleMaxX: visibleMaxX,
+      ),
+    );
     final range = widget.highlightRange;
     if (range != null && span != null) {
       annotations.add(
@@ -8120,24 +8156,61 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
         ),
       );
 
-  /// Get the effective right axis metric using the fallback chain
+  /// The right-axis metric for [preferred]: it while its line is drawn, else
+  /// another drawn line's, else none (issue #5012, see
+  /// [resolveRightAxisMetric]).
   ProfileRightAxisMetric? _getEffectiveRightAxisMetric(
     ProfileRightAxisMetric preferred,
-  ) {
-    // First, check if the preferred metric has data
-    if (_hasDataForMetric(preferred)) {
-      return preferred;
-    }
+  ) => resolveRightAxisMetric(preferred, isDrawn: _isMetricLineDrawn);
 
-    // Fall back through the priority chain
-    for (final fallback in ProfileRightAxisMetric.fallbackPriority) {
-      if (_hasDataForMetric(fallback)) {
-        return fallback;
-      }
-    }
+  /// Whether [metric]'s line is on the chart: toggled on, after
+  /// [DiveProfileChart.depthAndPressureOnly] has had its say, and with data.
+  /// Read from build and from gesture callbacks alike, so it uses the toggles
+  /// [build] synced rather than watching the legend.
+  bool _isMetricLineDrawn(ProfileRightAxisMetric metric) {
+    final toggledOn = switch (metric) {
+      ProfileRightAxisMetric.temperature => _showTemperature,
+      ProfileRightAxisMetric.pressure => _anyTankPressureLineShown,
+      ProfileRightAxisMetric.heartRate => _showHeartRate,
+      ProfileRightAxisMetric.sac => _showSac,
+      ProfileRightAxisMetric.ascentRate => _showAscentRateLine,
+      ProfileRightAxisMetric.ndl => _showNdl,
+      ProfileRightAxisMetric.ppO2 => _showPpO2,
+      ProfileRightAxisMetric.ppN2 => _showPpN2,
+      ProfileRightAxisMetric.ppHe => _showPpHe,
+      ProfileRightAxisMetric.gasDensity => _showDensity,
+      ProfileRightAxisMetric.gf => _showGf,
+      ProfileRightAxisMetric.surfaceGf => _showSurfaceGf,
+      ProfileRightAxisMetric.meanDepth => _showMeanDepth,
+      ProfileRightAxisMetric.tts => _showTts,
+      ProfileRightAxisMetric.cns => _showCns,
+      ProfileRightAxisMetric.otu => _showOtu,
+      // The cells are drawn in one unit at a time; in ppO2 they sit on the
+      // ppO2 scale, not this millivolt one.
+      ProfileRightAxisMetric.o2CellMv =>
+        _showO2Cells && _effectiveO2CellUnit == O2CellUnit.millivolts,
+      ProfileRightAxisMetric.gtr => _showGtr,
+      ProfileRightAxisMetric.buoyancy => _showBuoyancy,
+      ProfileRightAxisMetric.aveloBuoyancy => _showAveloBuoyancy,
+      ProfileRightAxisMetric.aveloGasRemaining => _showAveloGasRemaining,
+      ProfileRightAxisMetric.computerRmv => _showComputerRmv,
+      ProfileRightAxisMetric.trim => _showTrim,
+    };
+    return toggledOn && _hasDataForMetric(metric);
+  }
 
-    // No metric has data
-    return null;
+  /// Whether any tank's pressure line is drawn, by the same per-tank and
+  /// per-computer rules [_buildMultiTankPressureLines] draws them by.
+  bool get _anyTankPressureLineShown {
+    final tanks = widget.tankPressures;
+    if (tanks == null) return false;
+    final computerIds = _tankComputerIds();
+    return tanks.entries.any(
+      (tank) =>
+          tank.value.isNotEmpty &&
+          (_showTankPressure[tank.key] ?? _showPressure) &&
+          _isComputerVisible(computerIds[tank.key]),
+    );
   }
 
   /// Memo for the o2CellMv case of [_getMetricRange], keyed by curve-list
@@ -8219,8 +8292,8 @@ class DiveProfileMiniChart extends StatelessWidget {
     }
 
     final chartColor = color ?? Theme.of(context).colorScheme.primary;
-    final maxDepth = profile.map((p) => p.depth).reduce(math.max) * 1.1;
-    final timeDomain = profileTimeDomain(profile);
+    // Shared with the dot that marks the profile cursor on it (#5223).
+    final geometry = MiniProfileGeometry.of(profile);
 
     return SizedBox(
       height: height,
@@ -8229,9 +8302,9 @@ class DiveProfileMiniChart extends StatelessWidget {
       child: RepaintBoundary(
         child: LineChart(
           LineChartData(
-            minX: timeDomain.min.toDouble(),
-            maxX: timeDomain.max.toDouble(),
-            minY: -maxDepth, // Inverted: negative depth at bottom
+            minX: geometry.minX,
+            maxX: geometry.maxX,
+            minY: -geometry.depthScale, // Inverted: negative depth at bottom
             maxY: 0, // Surface (0m) at top
             gridData: const FlGridData(show: false),
             titlesData: const FlTitlesData(show: false),
@@ -8242,7 +8315,7 @@ class DiveProfileMiniChart extends StatelessWidget {
                 spots: [
                   // Descend from the surface so the silhouette reaches the left
                   // edge, matching the full chart (issue #684).
-                  if (shouldDrawSurfaceLeadIn(profile)) const FlSpot(0, 0),
+                  if (geometry.leadIn) const FlSpot(0, 0),
                   ...profile.map(
                     (p) => FlSpot(p.timestamp.toDouble(), -p.depth),
                   ), // Negate for inverted axis

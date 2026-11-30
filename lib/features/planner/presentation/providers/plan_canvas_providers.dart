@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:submersion/core/constants/gas_consumption_display.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
@@ -9,6 +11,7 @@ import 'package:submersion/features/insights/data/repositories/insights_reposito
 import 'package:submersion/features/insights/domain/role_consumption.dart';
 import 'package:submersion/features/insights/presentation/providers/insights_providers.dart';
 import 'package:submersion/features/planner/data/services/plan_engine_settings.dart';
+import 'package:submersion/features/planner/domain/entities/contingency_selection.dart';
 import 'package:submersion/features/planner/domain/entities/dive_plan.dart'
     as domain;
 import 'package:submersion/features/planner/domain/entities/plan_outcome.dart';
@@ -20,9 +23,12 @@ import 'package:submersion/features/planner/domain/services/plan_best_mix.dart';
 import 'package:submersion/features/planner/domain/services/plan_engine.dart';
 import 'package:submersion/features/planner/domain/services/plan_gas_switches.dart';
 import 'package:submersion/features/planner/domain/services/plan_state_outcome.dart';
+import 'package:submersion/features/planner/domain/services/schedule_lines.dart';
+import 'package:submersion/features/planner/domain/services/schedule_minutes.dart';
 import 'package:submersion/features/planner/domain/services/segment_chain.dart';
 import 'package:submersion/features/planner/domain/services/segment_rate_split.dart';
 import 'package:submersion/features/planner/domain/services/tank_role_resolver.dart';
+import 'package:submersion/features/planner/presentation/providers/plan_results_providers.dart';
 import 'package:submersion/features/planner/presentation/providers/plan_series_providers.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 
@@ -124,12 +130,27 @@ class CanvasMarker {
   final String label;
   final int durationSeconds;
 
+  /// A stop held only for the gas switch made there (see
+  /// [PlanStop.isGasSwitchOnly]), so stop tags compare it with the other
+  /// plan's switch stop and not with a deco stop at the same depth.
+  final bool isGasSwitchOnly;
+
+  /// A stop's whole minutes as the runtime table prints its line (#5038).
+  /// The stop tags print this, so a stop held for any time must carry it: the
+  /// table prints such a line as at least one minute.
+  final int minutes;
+
   const CanvasMarker(
     this.timeSeconds,
     this.depth,
     this.label, {
     this.durationSeconds = 0,
-  });
+    this.isGasSwitchOnly = false,
+    this.minutes = 0,
+  }) : assert(
+         durationSeconds == 0 || minutes > 0,
+         'A stop held for any time needs the minutes its table line prints',
+       );
 }
 
 /// Everything the chart draws, precomputed from state + outcome.
@@ -173,7 +194,7 @@ class PlanCanvasSeries {
 enum ChartDisplayMode { ccr, bailout }
 
 /// Which picture the chart draws: the live CCR plan, or -- toggled by the
-/// chart's Bailout/CCR button -- the worst-case bailout picture (CCR up to
+/// chart's Bailout chip -- the worst-case bailout picture (CCR up to
 /// the worst-case instant, then the OC ascent it was sized from).
 ///
 /// The selection belongs to the plan it was made on: watching the plan's id
@@ -200,6 +221,12 @@ final planLiveCanvasSeriesProvider = Provider<PlanCanvasSeries>((ref) {
     config: ref.watch(planEngineConfigProvider),
   );
 });
+
+/// [stop]'s printed minutes from [tableMinutes], else its own time to the
+/// nearest minute, at least one.
+int _stopMinutes(Map<int, int> tableMinutes, PlanStop stop) =>
+    tableMinutes[stop.arrivalRuntimeSeconds + stop.durationSeconds] ??
+    math.max(1, ScheduleLine.minutesOf(stop.durationSeconds));
 
 /// The worst-case bailout picture as chart series: CCR up to the worst-case
 /// instant ([BailoutOutcome.ccrRows]), then the OC ascent it was sized from
@@ -243,6 +270,10 @@ PlanCanvasSeries buildBailoutCanvasSeries(BailoutOutcome bailout) {
   // travel between stops into the stop (#3138), so it is not read from there.
   stretches.addAll(bailout.ocTravel);
 
+  final tableMinutes = scheduleMinutes(
+    bailout.worstCaseRows,
+    ascentStartSeconds: bailout.worstCase.runtimeSeconds,
+  ).stopMinutes;
   for (final stop in bailout.ocStops) {
     profile.add(
       CanvasPoint(stop.arrivalRuntimeSeconds.toDouble(), stop.depthMeters),
@@ -260,6 +291,8 @@ PlanCanvasSeries buildBailoutCanvasSeries(BailoutOutcome bailout) {
         stop.depthMeters,
         '',
         durationSeconds: stop.durationSeconds,
+        isGasSwitchOnly: stop.isGasSwitchOnly,
+        minutes: _stopMinutes(tableMinutes, stop),
       ),
     );
     stretches.add((
@@ -358,6 +391,10 @@ PlanCanvasSeries buildCanvasSeries({
 
   // Computed ascent tail: travel to each stop, hold, then surface.
   final stopLabels = <CanvasMarker>[];
+  final tableMinutes = scheduleMinutes(
+    outcome.schedule,
+    ascentStartSeconds: outcome.runtimeSeconds - outcome.ttsAtBottom,
+  ).stopMinutes;
   for (final stop in outcome.stops) {
     profile.add(
       CanvasPoint(stop.arrivalRuntimeSeconds.toDouble(), stop.depthMeters),
@@ -374,6 +411,8 @@ PlanCanvasSeries buildCanvasSeries({
         stop.depthMeters,
         '',
         durationSeconds: stop.durationSeconds,
+        isGasSwitchOnly: stop.isGasSwitchOnly,
+        minutes: _stopMinutes(tableMinutes, stop),
       ),
     );
   }
@@ -439,89 +478,122 @@ final planCanLengthenProvider = Provider<bool>((ref) {
   return ContingencyService(config: config).canLengthen(plan);
 });
 
-/// Which deviation is ghosted on the chart ('deeper'|'longer'|'both'; null =
-/// none). Mutually exclusive with [selectedLostGasTankIdProvider] -- only one
-/// contingency can be previewed at a time.
-final selectedDeviationProvider =
-    NotifierProvider<SelectedDeviationNotifier, String?>(
-      SelectedDeviationNotifier.new,
+/// Which contingency toggles are on; see [selectedContingencyProvider].
+final contingencySelectionProvider =
+    NotifierProvider<ContingencySelectionNotifier, ContingencySelection>(
+      ContingencySelectionNotifier.new,
     );
 
-/// Holds [selectedDeviationProvider]'s key.
-class SelectedDeviationNotifier extends Notifier<String?> {
+/// Holds [contingencySelectionProvider]'s toggles.
+class ContingencySelectionNotifier extends Notifier<ContingencySelection> {
+  (String, domain.PlanMode, int)? _planKey;
+
   @override
-  String? build() {
-    // Rebuilt when the plan gains or loses its bottom. A time preview goes
-    // with the bottom, wherever the plan was edited from: left in place it
-    // would come back on its own once a bottom is added again (#4849). Done
-    // as a rebuild rather than a listener that writes state, so it is safe
-    // when the first read comes from a widget mid-build.
+  ContingencySelection build() {
+    // Rebuilt rather than written from a listener, so it is safe when the
+    // first read comes from a widget mid-build. Another plan, a reopened one
+    // (same id, new load) or another mode starts clean; +time goes with the
+    // bottom so it cannot return on its own once a bottom is added again
+    // (#4849).
+    final plan = ref.watch(divePlanNotifierProvider);
+    final planKey = (
+      plan.id,
+      plan.mode,
+      ref.read(divePlanNotifierProvider.notifier).loadCount,
+    );
     final canLengthen = ref.watch(planCanLengthenProvider);
-    final previous = stateOrNull;
-    return canLengthen || previous == 'deeper' ? previous : null;
+    final samePlan = _planKey == null || _planKey == planKey;
+    _planKey = planKey;
+    final previous = samePlan
+        ? stateOrNull ?? ContingencySelection.none
+        : ContingencySelection.none;
+    return !canLengthen && previous.longer
+        ? previous.copyWith(longer: false)
+        : previous;
   }
 
-  /// Ghosts the deviation [key] ('deeper' | 'longer' | 'both'), or none.
-  void select(String? key) => state = key;
+  void toggleDeeper() => state = state.copyWith(deeper: !state.deeper);
+
+  void toggleLonger() => state = state.copyWith(longer: !state.longer);
+
+  /// Whether [tankId] can be toggled: always off again, and on only while
+  /// a cylinder would still be left to breathe.
+  bool canToggleLostGas(String tankId) {
+    if (state.lostTankIds.contains(tankId)) return true;
+    final losable = {for (final t in ref.read(planLosableTanksProvider)) t.id};
+    if (!losable.contains(tankId)) return false;
+    final lost = state.lostTankIds.where(losable.contains).length;
+    return ref.read(divePlanNotifierProvider).tanks.length - lost > 1;
+  }
+
+  void toggleLostGas(String tankId) {
+    if (!canToggleLostGas(tankId)) return;
+    final ids = Set<String>.from(state.lostTankIds);
+    if (!ids.add(tankId)) ids.remove(tankId);
+    state = state.copyWith(lostTankIds: ids);
+  }
+
+  /// Sets +depth / +time to the slate deviation [key] ('deeper' | 'longer'
+  /// | 'both'), or turns both off for null, leaving the lost gases as they
+  /// are.
+  void selectDeviation(String? key) => state = state.copyWith(
+    deeper: key == 'deeper' || key == 'both',
+    longer: key == 'longer' || key == 'both',
+  );
+
+  void clear() => state = ContingencySelection.none;
 }
 
-/// Which carried cylinder is being marked lost and previewed; null = none.
-/// Mutually exclusive with [selectedDeviationProvider].
-final selectedLostGasTankIdProvider = StateProvider<String?>((_) => null);
+/// The carried cylinders that can be toggled lost, in plan order: empty for
+/// loop plans and plans without segments (see [ContingencyService.isLosable]).
+final planLosableTanksProvider = Provider<List<DiveTank>>((ref) {
+  final plan = divePlanFromState(ref.watch(divePlanNotifierProvider));
+  if (plan.mode != domain.PlanMode.oc || plan.segments.isEmpty) {
+    return const [];
+  }
+  final service = ContingencyService(
+    config: ref.watch(planEngineConfigProvider),
+  );
+  return [
+    for (final tank in const TankRoleResolver().apply(plan).tanks)
+      if (service.isLosable(tank)) tank,
+  ];
+});
 
-/// The variant plan + outcome for whichever contingency is currently
-/// selected (a deviation or a lost-gas tank); null when neither is selected,
-/// meaning every consumer should fall back to the live [planOutcomeProvider].
-/// Losing a deco/stage/travel gas changes the whole deco schedule -- not just
-/// the chart ghost -- so this is the single source both the ghost series and
-/// the headline stats read from, keeping them in sync and to a single engine
-/// run per selection.
-///
-/// It is also null when a selection has gone stale -- the tank was removed,
-/// stopped being losable (its role changed, or its travel-gas flag was
-/// cleared), or the deviation cannot be applied -- so consumers must gate on
-/// this rather than on the raw selection providers, which still hold the id.
-/// [lostTank] is the cylinder being dropped, non-null only for a lost-gas
-/// selection, so a label can name it without re-deriving whether the
-/// selection is still valid.
-final selectedContingencyProvider =
-    Provider<
-      ({domain.DivePlan plan, PlanOutcome outcome, DiveTank? lostTank})?
-    >((ref) {
-      final deviationKey = ref.watch(selectedDeviationProvider);
-      final lostGasTankId = ref.watch(selectedLostGasTankIdProvider);
-      if (deviationKey == null && lostGasTankId == null) return null;
+/// The toggled contingencies combined, the one source the ghost series and
+/// the headline stats read. Null when nothing applicable is toggled (stale
+/// ids included), so consumers gate on this, not on the raw selection.
+final selectedContingencyProvider = Provider<CombinedContingencyOutcome?>((
+  ref,
+) {
+  final selection = ref.watch(contingencySelectionProvider);
+  if (selection.isEmpty || ref.watch(planBailoutViewProvider)) return null;
 
-      final state = ref.watch(divePlanNotifierProvider);
-      final config = ref.watch(planEngineConfigProvider);
-      final service = ContingencyService(config: config);
-      final plan = divePlanFromState(state);
-      final startState = startStateForPlan(state, config: config);
-
-      if (deviationKey != null) {
-        final deviation = service.deviationFor(
-          plan,
-          deviationKey,
-          startState: startState,
-        );
-        if (deviation == null) return null;
-        return (
-          plan: deviation.plan,
-          outcome: deviation.outcome,
-          lostTank: null,
-        );
-      }
-      final lost = service.lostGasFor(
-        plan,
-        lostGasTankId!,
-        startState: startState,
-      );
-      if (lost == null) return null;
-      return (plan: lost.plan, outcome: lost.outcome, lostTank: lost.tank);
-    });
+  final state = ref.watch(divePlanNotifierProvider);
+  final config = ref.watch(planEngineConfigProvider);
+  return ContingencyService(config: config).contingencyFor(
+    divePlanFromState(state),
+    deeper: selection.deeper,
+    longer: selection.longer,
+    lostTankIds: selection.lostTankIds,
+    startState: startStateForPlan(state, config: config),
+  );
+});
 
 /// Chart series for the selected contingency, drawn as a ghost overlay.
 final contingencyGhostSeriesProvider = Provider<PlanCanvasSeries?>((ref) {
+  // In Bailout view the preview is the deviated dive's bailout (#5020).
+  if (ref.watch(planBailoutViewProvider)) {
+    // Drawn over the plan's bailout only, never over the loop plan.
+    final base = ref.watch(
+      planChartBailoutProvider.select((c) => c.picture != null),
+    );
+    if (!base) return null;
+    final picture = ref.watch(
+      planChartBailoutPreviewProvider.select((c) => c.picture),
+    );
+    return picture == null ? null : buildBailoutCanvasSeries(picture);
+  }
   final preview = ref.watch(selectedContingencyProvider);
   if (preview == null) return null;
   return buildCanvasSeries(

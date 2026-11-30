@@ -33,6 +33,7 @@ import 'package:submersion/features/settings/presentation/providers/settings_pro
 import 'package:submersion/l10n/arb/app_localizations.dart';
 
 import '../../../../helpers/mock_providers.dart';
+import '../../../../helpers/service_clock_snapshot_override.dart';
 
 void main() {
   // Dates format through the process-global Intl.defaultLocale, which
@@ -608,6 +609,8 @@ void main() {
               serviceClockStatusesProvider(
                 equipment.id,
               ).overrideWith((ref) async => clocks),
+            if (clocks != null)
+              serviceClockSnapshotOverride(equipment.id, statuses: clocks),
           ].cast(),
           child: MaterialApp(
             locale: const Locale('en'),
@@ -1031,7 +1034,7 @@ void main() {
       );
       expect(find.text('Product number (SKU)'), findsOneWidget);
       expect(find.text('SP-MK25-EVO'), findsOneWidget);
-      expect(find.text('Retailer'), findsOneWidget);
+      expect(find.text('Seller'), findsOneWidget);
       expect(find.text('Dive Shop Ltd'), findsOneWidget);
       expect(find.text('Web link'), findsOneWidget);
       expect(find.text('https://shop.example.com/mk25'), findsOneWidget);
@@ -1043,7 +1046,7 @@ void main() {
       await pump(tester, itemWith(const {}));
 
       expect(find.text('Product number (SKU)'), findsNothing);
-      expect(find.text('Retailer'), findsNothing);
+      expect(find.text('Seller'), findsNothing);
       expect(find.text('Web link'), findsNothing);
     });
 

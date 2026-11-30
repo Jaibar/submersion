@@ -245,6 +245,29 @@ void main() {
       expect(merged.maxDepth, 30.5);
     });
 
+    test('a part with no bottom time adds nothing, not its runtime '
+        '(issue #5184)', () {
+      final a = dive(
+        'a',
+        entry: DateTime.utc(2026, 7, 1, 9),
+      ).copyWith(bottomTime: const Duration(minutes: 25));
+      // 30 min of runtime, no profile and no bottom time: unknown, so it
+      // must not count its ascent and stops as bottom time.
+      final b = dive('b', entry: DateTime.utc(2026, 7, 1, 10));
+      final merged = builder.build([a, b]).mergedDive;
+      expect(merged.bottomTime, const Duration(minutes: 25));
+    });
+
+    test('bottom time is unset when no part has one, whatever the '
+        'runtimes', () {
+      final merged = builder.build([
+        dive('a', entry: DateTime.utc(2026, 7, 1, 9)),
+        dive('b', entry: DateTime.utc(2026, 7, 1, 10)),
+      ]).mergedDive;
+      expect(merged.runtime, isNotNull);
+      expect(merged.bottomTime, isNull);
+    });
+
     test('diverRoleId is adopted from the first dive that has one', () {
       final a = dive('a', entry: DateTime.utc(2026, 7, 1, 9));
       final b = dive(
@@ -612,6 +635,98 @@ void main() {
           result.mergedSightings.firstWhere((s) => s.speciesId == id).amount;
       expect(amountOf('jack'), (abundance: SightingAbundance.many, count: 1));
       expect(amountOf('ray'), (abundance: SightingAbundance.exact, count: 2));
+    });
+  });
+
+  group('build - sighting times (issue #5092)', () {
+    final a = dive('a', entry: DateTime.utc(2026, 7, 1, 9));
+    final b = dive('b', entry: DateTime.utc(2026, 7, 1, 9, 40));
+
+    int? timeOf(DiveMergeResult result, String speciesId) => result
+        .mergedSightings
+        .firstWhere((s) => s.speciesId == speciesId)
+        .seenAtSeconds;
+
+    test("a later dive's time shifts by its offset from the merged start", () {
+      final result = builder.build(
+        [a, b],
+        sightingsByDive: {
+          'b': [
+            const MarineSighting(
+              id: 's1',
+              speciesId: 'ray',
+              speciesName: 'Eagle Ray',
+              seenAtSeconds: 120,
+            ),
+          ],
+        },
+      );
+      expect(timeOf(result, 'ray'), 40 * 60 + 120);
+    });
+
+    test('one species on both dives keeps the earlier time', () {
+      final result = builder.build(
+        [a, b],
+        sightingsByDive: {
+          'a': [
+            const MarineSighting(
+              id: 's1',
+              speciesId: 'ray',
+              speciesName: 'Eagle Ray',
+              seenAtSeconds: 900,
+            ),
+          ],
+          'b': [
+            const MarineSighting(
+              id: 's2',
+              speciesId: 'ray',
+              speciesName: 'Eagle Ray',
+              seenAtSeconds: 60,
+            ),
+          ],
+        },
+      );
+      expect(timeOf(result, 'ray'), 900);
+    });
+
+    test('one species on both dives keeps whichever time exists', () {
+      final result = builder.build(
+        [a, b],
+        sightingsByDive: {
+          'a': [
+            const MarineSighting(
+              id: 's1',
+              speciesId: 'ray',
+              speciesName: 'Eagle Ray',
+            ),
+          ],
+          'b': [
+            const MarineSighting(
+              id: 's2',
+              speciesId: 'ray',
+              speciesName: 'Eagle Ray',
+              seenAtSeconds: 60,
+            ),
+          ],
+        },
+      );
+      expect(timeOf(result, 'ray'), 40 * 60 + 60);
+    });
+
+    test('a sighting with no time stays without one', () {
+      final result = builder.build(
+        [a, b],
+        sightingsByDive: {
+          'b': [
+            const MarineSighting(
+              id: 's1',
+              speciesId: 'ray',
+              speciesName: 'Eagle Ray',
+            ),
+          ],
+        },
+      );
+      expect(timeOf(result, 'ray'), isNull);
     });
   });
 

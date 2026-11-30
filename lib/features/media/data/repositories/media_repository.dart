@@ -13,6 +13,7 @@ import 'package:submersion/core/services/sync/sync_event_bus.dart';
 import 'package:submersion/core/utils/stream_debounce.dart';
 import 'package:submersion/features/dive_log/data/repositories/series_id_chunks.dart';
 import 'package:submersion/features/dive_sites/domain/entities/dive_site.dart';
+import 'package:submersion/features/media/data/repositories/media_gear_repository.dart';
 import 'package:submersion/features/media/data/repositories/media_people_repository.dart';
 import 'package:submersion/features/media/data/repositories/media_row_mapper.dart';
 import 'package:submersion/features/media/data/services/repair/media_repair_service.dart';
@@ -29,6 +30,7 @@ class MediaRepository {
   final SyncRepository _syncRepository = SyncRepository();
   final _tagLinks = TagLinkRepository(TagScope.media);
   final _people = MediaPeopleRepository();
+  final _gear = MediaGearRepository();
   final _uuid = const Uuid();
   final _log = LoggerService.forClass(MediaRepository);
 
@@ -577,6 +579,7 @@ class MediaRepository {
         await _dropEnrichmentRows([id]);
         await _tagLinks.deleteLinksFor([id]);
         await _people.deleteForMedia([id]);
+        await _gear.deleteForMedia([id]);
         await (_db.delete(_db.media)..where((t) => t.id.equals(id))).go();
         await _syncRepository.logDeletion(entityType: 'media', recordId: id);
       });
@@ -625,9 +628,11 @@ class MediaRepository {
         // the FK cascade, which removes them without logging anything. See
         // [_dropEnrichmentRows] for why the tombstone matters.
         await _dropEnrichmentRows(targets);
-        // The tag links likewise (issue #1970), and people tags (#1745).
+        // The tag links likewise (issue #1970), people tags (#1745) and
+        // gear links (#5046).
         await _tagLinks.deleteLinksFor(targets);
         await _people.deleteForMedia(targets);
+        await _gear.deleteForMedia(targets);
         for (final id in targets) {
           await (_db.delete(_db.media)..where((t) => t.id.equals(id))).go();
           await _syncRepository.logDeletion(entityType: 'media', recordId: id);
@@ -854,6 +859,101 @@ class MediaRepository {
     } catch (e, stackTrace) {
       _log.error(
         'Failed to get media by subscription: $subscriptionId',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  /// Manifest rows at one of [urls] whose subscription is gone: deleted (a
+  /// tombstone says so), or never set. Keyed by URL; where several rows
+  /// share one, the oldest wins.
+  ///
+  /// Deleting a subscription keeps its rows on purpose (their dive links,
+  /// notes and edits are the user's), so subscribing to the same feed again
+  /// finds them here and takes them over instead of importing each one a
+  /// second time.
+  Future<Map<String, domain.MediaItem>> getDetachedManifestEntriesByUrl(
+    Iterable<String> urls,
+  ) async {
+    final wanted = urls.toSet().toList();
+    final found = <String, domain.MediaItem>{};
+    if (wanted.isEmpty) return found;
+    try {
+      // Deleted, not merely absent: a row whose subscription has not synced
+      // to this device yet is still owned, and taking it over would move it
+      // away from that subscription on its own device too. The tombstone a
+      // delete logs is the proof.
+      final liveSubscriptions = _db.selectOnly(_db.mediaSubscriptions)
+        ..addColumns([_db.mediaSubscriptions.id]);
+      final deletedSubscriptions = _db.selectOnly(_db.deletionLog)
+        ..addColumns([_db.deletionLog.recordId])
+        ..where(_db.deletionLog.entityType.equals('mediaSubscriptions'));
+      const chunkSize = 500;
+      for (var i = 0; i < wanted.length; i += chunkSize) {
+        final chunk = wanted.sublist(
+          i,
+          i + chunkSize > wanted.length ? wanted.length : i + chunkSize,
+        );
+        final query = _db.select(_db.media)
+          ..where(
+            (t) =>
+                t.sourceType.equals('manifestEntry') &
+                t.url.isIn(chunk) &
+                (t.subscriptionId.isNull() |
+                    (t.subscriptionId.isInQuery(deletedSubscriptions) &
+                        t.subscriptionId.isNotInQuery(liveSubscriptions))),
+          )
+          ..orderBy([(t) => OrderingTerm.asc(t.createdAt)]);
+        for (final row in await query.get()) {
+          final url = row.url;
+          if (url == null) continue;
+          found.putIfAbsent(url, () => mediaItemFromRow(row, null));
+        }
+      }
+      return found;
+    } catch (e, stackTrace) {
+      _log.error(
+        'Failed to find detached manifest entries',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  /// Moves detached manifest rows under [subscriptionId], each with the
+  /// entry key the subscription's manifest gives it. Only the ownership
+  /// columns change; the dive link and everything the user added stay.
+  Future<void> adoptManifestEntries(
+    Map<String, String> entryKeyByMediaId,
+    String subscriptionId,
+  ) async {
+    if (entryKeyByMediaId.isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    try {
+      await _db.transaction(() async {
+        for (final MapEntry(key: id, value: entryKey)
+            in entryKeyByMediaId.entries) {
+          await (_db.update(_db.media)..where((t) => t.id.equals(id))).write(
+            MediaCompanion(
+              subscriptionId: Value(subscriptionId),
+              entryKey: Value(entryKey),
+              updatedAt: Value(now),
+            ),
+          );
+          await _syncRepository.markRecordPending(
+            entityType: 'media',
+            recordId: id,
+            localUpdatedAt: now,
+          );
+        }
+      });
+      SyncEventBus.notifyLocalChange();
+    } catch (e, stackTrace) {
+      _log.error(
+        'Failed to adopt manifest entries into $subscriptionId',
         error: e,
         stackTrace: stackTrace,
       );
@@ -1473,6 +1573,8 @@ class MediaRepository {
         // People tags (issue #1745) would otherwise go by the cascade with
         // no tombstone, and a peer would keep them.
         await _people.deleteForMedia([for (final item in orphaned) item.id]);
+        // Gear links (issue #5046) likewise.
+        await _gear.deleteForMedia([for (final item in orphaned) item.id]);
 
         // Delete and log each deletion
         for (final item in orphaned) {
@@ -1674,6 +1776,14 @@ class MediaRepository {
   Future<List<domain.MediaItem>> getGalleryLinksForSite(String siteId) =>
       _getGalleryLinks(_db.media.siteId.equals(siteId), 'site: $siteId');
 
+  /// Gallery links of the rows kept with no dive, site or gear (issue
+  /// #5122), for skipping picks already kept that way. A stray unlinked row
+  /// (one the sweep has not reached) is not a keep, so it does not count.
+  Future<List<domain.MediaItem>> getGalleryLinksUnplaced() => _getGalleryLinks(
+    isLinkedToLogbook(_db.media).not() & _db.media.retainInLibrary.equals(true),
+    'no place',
+  );
+
   Future<List<domain.MediaItem>> _getGalleryLinks(
     Expression<bool> scope,
     String scopeLabel,
@@ -1738,6 +1848,28 @@ class MediaRepository {
     } catch (e, stackTrace) {
       _log.error(
         'Failed to get linked local paths for site: $siteId',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
+  /// Local paths of the rows kept with no dive, site or gear (issue #5122).
+  Future<Set<String>> getLinkedLocalPathsUnplaced() async {
+    try {
+      final result = await _db
+          .customSelect(
+            'SELECT local_path FROM media '
+            'WHERE dive_id IS NULL AND site_id IS NULL '
+            'AND equipment_id IS NULL AND retain_in_library = 1 '
+            'AND local_path IS NOT NULL',
+          )
+          .get();
+      return result.map((row) => row.data['local_path'] as String).toSet();
+    } catch (e, stackTrace) {
+      _log.error(
+        'Failed to get linked local paths for media with no place',
         error: e,
         stackTrace: stackTrace,
       );
@@ -2103,7 +2235,8 @@ class MediaRepository {
     for (final row in rows) {
       // Any surviving link keeps the row: a photo the site gallery still
       // shows, or an invoice still filed against a piece of gear.
-      final keep = row.siteId != null || row.equipmentId != null;
+      final keep =
+          row.retainInLibrary || row.siteId != null || row.equipmentId != null;
       if (keep) {
         unlinkIds.add(row.id);
       } else {
@@ -2185,7 +2318,8 @@ class MediaRepository {
     final doomed = <domain.MediaItem>[];
     final unlinkIds = <String>[];
     for (final row in rows) {
-      final keep = row.diveId != null || row.equipmentId != null;
+      final keep =
+          row.retainInLibrary || row.diveId != null || row.equipmentId != null;
       if (keep) {
         unlinkIds.add(row.id);
       } else {
@@ -2200,10 +2334,10 @@ class MediaRepository {
   /// to other devices instead of diverging. Site counterpart of
   /// [unlinkMediaFromDeletedDives].
   ///
-  /// Deliberately NOT routed through [_unlinkColumns]: that path also sets
-  /// retain_in_library, which is a one-way latch that permanently excludes a
-  /// row from the orphan sweep. Site-deletion leftovers must stay sweepable,
-  /// the same distinction [unlinkMediaFromDeletedDives] draws.
+  /// Leaves `retain_in_library` as it is: a row the diver kept (issue #5122)
+  /// stays out of the orphan sweep with no place, and any other leftover
+  /// stays sweepable, the same distinction [unlinkMediaFromDeletedDives]
+  /// draws.
   Future<void> unlinkMediaFromDeletedSites(List<String> mediaIds) async {
     if (mediaIds.isEmpty) return;
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -2240,7 +2374,8 @@ class MediaRepository {
     final doomed = <domain.MediaItem>[];
     final unlinkIds = <String>[];
     for (final row in rows) {
-      final keep = row.diveId != null || row.siteId != null;
+      final keep =
+          row.retainInLibrary || row.diveId != null || row.siteId != null;
       if (keep) {
         unlinkIds.add(row.id);
       } else {
@@ -2531,8 +2666,9 @@ class MediaRepository {
   }
 
   /// Of [mediaIds], those carrying metadata a user typed or set that no
-  /// source file holds: a caption, the favorite flag, a species tag, or a
-  /// person tagged on it (issue #1745).
+  /// source file holds: a caption, the favorite flag, a species tag, a
+  /// person tagged on it (issue #1745), gear linked to it (issue #5046), or
+  /// one of its own tags (issue #5139).
   ///
   /// Used to decide whether an unlink needs to warn before it removes the
   /// rows.
@@ -2565,10 +2701,22 @@ class MediaRepository {
                 ..addColumns([_db.mediaPeople.mediaId])
                 ..where(_db.mediaPeople.mediaId.isIn(chunk)))
               .get();
+      final withGear =
+          await (_db.selectOnly(_db.mediaEquipment)
+                ..addColumns([_db.mediaEquipment.mediaId])
+                ..where(_db.mediaEquipment.mediaId.isIn(chunk)))
+              .get();
+      final withTags =
+          await (_db.selectOnly(_db.mediaTags)
+                ..addColumns([_db.mediaTags.mediaId])
+                ..where(_db.mediaTags.mediaId.isIn(chunk)))
+              .get();
       out
         ..addAll(rows.map((row) => row.id))
         ..addAll(tagged.map((row) => row.read(_db.mediaSpecies.mediaId)!))
-        ..addAll(withPeople.map((row) => row.read(_db.mediaPeople.mediaId)!));
+        ..addAll(withPeople.map((row) => row.read(_db.mediaPeople.mediaId)!))
+        ..addAll(withGear.map((row) => row.read(_db.mediaEquipment.mediaId)!))
+        ..addAll(withTags.map((row) => row.read(_db.mediaTags.mediaId)!));
     }
     return out;
   }
@@ -2607,6 +2755,91 @@ class MediaRepository {
           localUpdatedAt: now,
         );
       }
+    });
+    SyncEventBus.notifyLocalChange();
+  }
+
+  /// Moves each row of [fromDiveById] to [newDiveId] only while it is still
+  /// on the dive the map gives it (null: on none) and carries no pinned
+  /// time, checked in the same transaction as the move.
+  ///
+  /// For a background move decided from rows read earlier (the
+  /// subscription poll, after its network round-trip and dive lookups): a
+  /// row the user moved in between is left where the user put it, and so
+  /// is one the user pinned in between (a pin means "here", whatever the
+  /// clock says). A check before the call would leave a window the user's
+  /// change could land in.
+  Future<void> reassignMediaToDiveIfStillOn(
+    Map<String, String?> fromDiveById,
+    String newDiveId,
+  ) async {
+    if (fromDiveById.isEmpty) return;
+    await ChangeLogScope.bulk(
+      DatabaseService.instance.databaseOrNull,
+      label: ChangeLogLabels.moveMedia,
+      body: () => _db.transaction(() async {
+        final still = <String>[];
+        for (final chunk in seriesIdChunks([...fromDiveById.keys])) {
+          final rows =
+              await (_db.selectOnly(_db.media)
+                    ..addColumns([_db.media.id, _db.media.diveId])
+                    ..where(
+                      _db.media.id.isIn(chunk) &
+                          _db.media.manualElapsedSeconds.isNull(),
+                    ))
+                  .get();
+          for (final row in rows) {
+            final id = row.read(_db.media.id)!;
+            if (row.read(_db.media.diveId) == fromDiveById[id]) still.add(id);
+          }
+        }
+        if (still.isNotEmpty) await _reassign(still, newDiveId);
+      }),
+    );
+  }
+
+  /// Writes what a subscribed feed now says about an entry ([to]) over the
+  /// columns where it differs from the row the caller read ([from]), and
+  /// nothing else.
+  ///
+  /// Not [updateMedia], which writes every user column from the caller's
+  /// snapshot: a poll reads its rows before a network round-trip and a dive
+  /// lookup per entry, and a whole-row write would roll back a move, a
+  /// caption or a favourite the user made in between. Only the feed's
+  /// columns, and only those the feed changed, so a field it left alone
+  /// keeps whatever the row holds now.
+  Future<void> updateManifestFields(
+    domain.MediaItem from,
+    domain.MediaItem to,
+  ) async {
+    Value<T> changed<T>(T before, T after) =>
+        before == after ? Value<T>.absent() : Value(after);
+    final changes = MediaCompanion(
+      entryKey: changed(from.entryKey, to.entryKey),
+      url: changed(from.url, to.url),
+      takenAt: changed(
+        from.takenAt.millisecondsSinceEpoch,
+        to.takenAt.millisecondsSinceEpoch,
+      ),
+      caption: changed(from.caption, to.caption),
+      latitude: changed(from.latitude, to.latitude),
+      longitude: changed(from.longitude, to.longitude),
+      width: changed(from.width, to.width),
+      height: changed(from.height, to.height),
+      durationSeconds: changed(from.durationSeconds, to.durationSeconds),
+      originalFilename: changed(from.originalFilename, to.originalFilename),
+    );
+    if (changes.toColumns(false).isEmpty) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await _db.transaction(() async {
+      await (_db.update(_db.media)..where((t) => t.id.equals(from.id))).write(
+        changes.copyWith(updatedAt: Value(now)),
+      );
+      await _syncRepository.markRecordPending(
+        entityType: 'media',
+        recordId: from.id,
+        localUpdatedAt: now,
+      );
     });
     SyncEventBus.notifyLocalChange();
   }
@@ -2671,9 +2904,10 @@ class MediaRepository {
   }
 
   /// Unlinked rows older than [olderThan]. Every source type qualifies: a
-  /// row with no dive and no site has no business in the library, and the
-  /// age guard only exists so an insert racing this query is never caught
-  /// mid-flight.
+  /// row with no dive and no site has no business in the library, unless
+  /// the diver kept it there with no place (`retain_in_library`, issue
+  /// #5122). The age guard only exists so an insert racing this query is
+  /// never caught mid-flight.
   Future<List<String>> getSweepableOrphanIds({
     required DateTime olderThan,
   }) async {
@@ -2682,6 +2916,7 @@ class MediaRepository {
       ..addColumns([id])
       ..where(
         isLinkedToLogbook(_db.media).not() &
+            _db.media.retainInLibrary.equals(false) &
             _db.media.createdAt.isSmallerThanValue(
               olderThan.millisecondsSinceEpoch,
             ),

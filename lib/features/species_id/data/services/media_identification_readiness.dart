@@ -30,21 +30,24 @@ extension Readiness on MediaIdentificationService {
     final me = runs.values.any((r) => r.analysedBy != null)
         ? await _deviceId()
         : null;
+    // A video's tracks group by species as the cap groups them, which a
+    // tag of another species than the app's guess changes (issue #5032).
+    final videos = [
+      for (final m in items)
+        if (m.mediaType == MediaType.video && runs.containsKey(m.id)) m.id,
+    ];
+    final tags = videos.isEmpty
+        ? const <String, List<TaggedSpecies>>{}
+        : await _identifications.taggedSpeciesFor(videos);
     for (final item in items) {
       final run = runs[item.id];
       if (run == null) continue;
       final cell = _regionCell(manifest, locationOf(item));
       final madeHere = run.analysedBy == null || _madeBy(run, me);
-      final crops = await _cropsPresent(_crops, item.id, [
-        for (final i in visibleRows(
-          run,
-          stored[item.id] ?? const <MediaIdentification>[],
-        ))
-          if (!i.isPending) i,
-      ]);
       // Embeddings only choose between naming again and looking again,
       // never whether there is something to do.
-      final nothingToDo = item.mediaType == MediaType.video
+      bool nothingToDo({required bool crops}) =>
+          item.mediaType == MediaType.video
           ? decideVideoRefresh(
                   run: run,
                   packVersion: manifest.packVersion,
@@ -67,7 +70,18 @@ extension Readiness on MediaIdentificationService {
                   madeHere: madeHere,
                 ) ==
                 RefreshAction.none;
-      if (nothingToDo) current.add(item.id);
+      // Missing crops only ever add work, so an item with work even with
+      // its crops counted present has work: its crops on disk are not read
+      // (issue #5127, where a whole logbook is counted).
+      if (!nothingToDo(crops: true)) continue;
+      final crops = await _cropsPresent(_crops, item.id, [
+        for (final i in visibleRows(
+          run,
+          stored[item.id] ?? const <MediaIdentification>[],
+        ))
+          if (!i.isPending) i,
+      ], tags: tags[item.id] ?? const []);
+      if (nothingToDo(crops: crops)) current.add(item.id);
     }
     return current;
   }
@@ -96,16 +110,51 @@ int? _regionCell(SpeciesPackManifest manifest, GeoPoint? location) =>
 /// restored by analysing once on this device (after a restore onto a new
 /// one); if that analysis could not bring it back, it stays without one
 /// rather than the item being analysed at every opening.
+///
+/// A video keeps only a few crops of each species (issue #5032), so a
+/// track's crop counts per group ([cropGroupKey]): a group with an
+/// undecided track needs a crop on at least one of its tracks, never on
+/// every one, or a video would be scanned again for crops the cap dropped.
+/// A claimed track asks for none: its crop may be one the cap dropped.
 Future<bool> _cropsPresent(
   IdentificationCropStore crops,
   String mediaId,
-  List<MediaIdentification> named,
-) async {
+  List<MediaIdentification> named, {
+  List<TaggedSpecies> tags = const [],
+}) async {
   final undecided = [
     for (final i in named)
-      if (i.decision == IdentificationDecision.undecided) i.id,
+      if (i.decision == IdentificationDecision.undecided) i,
   ];
-  return await crops.allPresent(mediaId, undecided) &&
+  final present = named.any((i) => i.isTrack)
+      ? await _groupsCropped(crops, mediaId, named, tags, [
+          // A fish claimed from the frame is often one whose crop the cap
+          // dropped; claiming it must not scan the whole video again.
+          for (final i in undecided)
+            if (i.claimedSpeciesId == null) i,
+        ])
+      : await crops.allPresent(mediaId, [for (final i in undecided) i.id]);
+  return present &&
       (undecided.length == named.length ||
           await crops.wasAnalysedHere(mediaId));
+}
+
+/// Whether every group of [named] tracks holding one of [undecided] has a
+/// crop on at least one of its tracks.
+Future<bool> _groupsCropped(
+  IdentificationCropStore crops,
+  String mediaId,
+  List<MediaIdentification> named,
+  List<TaggedSpecies> tags,
+  List<MediaIdentification> undecided,
+) async {
+  if (undecided.isEmpty) return true;
+  final present = await crops.presentAmong(mediaId, [
+    for (final i in named) i.id,
+  ]);
+  final cropped = {
+    for (final i in named)
+      if (present.contains(i.id)) cropGroupKey(i, tags: tags),
+  };
+  return undecided.every((i) => cropped.contains(cropGroupKey(i, tags: tags)));
 }

@@ -391,6 +391,12 @@ final Map<String, ConflictField> diveLogFields = {
     (l) => l.settings_conflict_field_settled,
     FieldKind.boolean,
   ),
+  // A weight's side, on dive weights and weight preset entries (#5028).
+  'side': ConflictField(
+    (l) => l.diveLog_weight_side_label,
+    FieldKind.enumValue,
+    enumLabel: weightSideLabeler,
+  ),
   'sleepBeforeMinutes': ConflictField(
     (l) => l.settings_conflict_field_sleepBeforeMinutes,
     FieldKind.durationMinutes,
@@ -565,6 +571,11 @@ final Map<String, ConflictField> diveLogFields = {
   'scrubberType': ConflictField(
     (l) => l.settings_conflict_field_scrubberType,
     FieldKind.shortText,
+  ),
+  // A sighting's time (issue #5092).
+  'seenAtSeconds': ConflictField(
+    (l) => l.diveLog_editSighting_seenAt,
+    FieldKind.durationSeconds,
   ),
   'setpointDeco': ConflictField(
     (l) => DiveField.setpointDeco.localizedDisplayName(l),

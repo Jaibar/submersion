@@ -1,3 +1,4 @@
+import 'package:submersion/core/utils/currency.dart';
 import 'package:submersion/features/dive_log/presentation/profile_colors/profile_metric.dart';
 import 'package:submersion/features/planner/domain/entities/dive_plan.dart'
     as domain
@@ -38,10 +39,13 @@ import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/constants/dive_detail_layout.dart';
 import 'package:submersion/core/constants/dive_detail_sections.dart';
 import 'package:submersion/core/constants/site_detail_sections.dart';
+import 'package:submersion/core/constants/equipment_detail_sections.dart';
 import 'package:submersion/features/dive_3d/domain/spatial/seascape_appearance.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/tissue_color_schemes.dart';
 import 'package:submersion/features/divers/presentation/providers/diver_providers.dart';
+import 'package:submersion/features/media/data/services/subscription_poller_scheduler.dart';
+import 'package:submersion/features/media/presentation/providers/media_resolver_providers.dart';
 import 'package:submersion/features/nav_track/domain/entities/nav_track.dart';
 import 'package:submersion/features/nav_track/presentation/providers/nav_track_providers.dart';
 import 'package:submersion/features/pre_dive/domain/entities/pre_dive_session.dart';
@@ -68,6 +72,7 @@ import 'package:submersion/features/demo_mode/presentation/providers/demo_mode_p
 import 'package:submersion/features/demo_mode/domain/demo_manifest.dart';
 import 'package:submersion/core/services/nearby/nearby_link_manager.dart';
 import 'package:submersion/features/settings/presentation/providers/nearby_providers.dart';
+import 'package:submersion/core/constants/profile_zoom_mode.dart';
 
 import '../support/fake_nearby_link_manager.dart';
 
@@ -78,6 +83,9 @@ class MockSettingsNotifier extends StateNotifier<AppSettings>
     implements SettingsNotifier {
   MockSettingsNotifier([AppSettings? initial])
     : super(initial ?? const AppSettings());
+
+  @override
+  Future<void> reload() async {}
 
   /// Already "loaded": the mock's state is supplied up front, so nothing
   /// awaits a database read.
@@ -117,6 +125,13 @@ class MockSettingsNotifier extends StateNotifier<AppSettings>
   @override
   Future<void> setDefaultCurrency(String currencyCode) async =>
       state = state.copyWith(defaultCurrency: currencyCode);
+
+  @override
+  Future<void> setPreferredCurrencyCodes(List<String> codes) async =>
+      state = state.copyWith(
+        preferredCurrencyCodes: normalizePreferredCurrencyCodes(codes),
+      );
+
   @override
   Future<void> setVisibilityScale({
     required VisibilityScalePreset preset,
@@ -295,9 +310,11 @@ class MockSettingsNotifier extends StateNotifier<AppSettings>
     required double setpointLow,
     required double setpointHigh,
     required double diluentModPpO2,
+    double? setpointSwitchDepth,
   }) async => state = state.copyWith(
     ccrSetpointLow: setpointLow,
     ccrSetpointHigh: setpointHigh,
+    ccrSetpointSwitchDepth: setpointSwitchDepth,
     ccrDiluentModPpO2: diluentModPpO2,
   );
   @override
@@ -363,8 +380,11 @@ class MockSettingsNotifier extends StateNotifier<AppSettings>
   Future<void> setHomePanelLayout({
     required List<String> order,
     required Set<String> hidden,
-  }) async =>
-      state = state.copyWith(homePanelOrder: order, hiddenHomePanels: hidden);
+  }) async => state = state.copyWith(
+    homePanelOrder: order,
+    hiddenHomePanels: hidden,
+    homeQuickActionsPlaced: true,
+  );
 
   @override
   Future<void> setHiddenHomeKeyNumbers(Set<String> hidden) async =>
@@ -668,6 +688,15 @@ class MockSettingsNotifier extends StateNotifier<AppSettings>
   Future<void> setShowCountryFlags(bool value) async =>
       state = state.copyWith(showCountryFlags: value);
   @override
+  Future<void> setShowDiveCountryFlags(bool value) async =>
+      state = state.copyWith(showDiveCountryFlags: value);
+  @override
+  Future<void> setShowBuddyCountryFlags(bool value) async =>
+      state = state.copyWith(showBuddyCountryFlags: value);
+  @override
+  Future<void> setShowTripCountryFlags(bool value) async =>
+      state = state.copyWith(showTripCountryFlags: value);
+  @override
   Future<void> setTissueColorScheme(TissueColorScheme scheme) async =>
       state = state.copyWith(tissueColorScheme: scheme);
   @override
@@ -768,6 +797,10 @@ class MockSettingsNotifier extends StateNotifier<AppSettings>
       state = state.copyWith(defaultShowComputerRmv: value);
 
   @override
+  Future<void> setDefaultShowTrim(bool value) async =>
+      state = state.copyWith(defaultShowTrim: value);
+
+  @override
   Future<void> setO2CellUnit(O2CellUnit value) async =>
       state = state.copyWith(o2CellUnit: value);
 
@@ -859,6 +892,15 @@ class MockSettingsNotifier extends StateNotifier<AppSettings>
       state = state.copyWith(clearSiteDetailSections: true);
 
   @override
+  Future<void> setEquipmentDetailSections(
+    List<EquipmentDetailSectionConfig> sections,
+  ) async => state = state.copyWith(equipmentDetailSections: sections);
+
+  @override
+  Future<void> resetEquipmentDetailSections() async =>
+      state = state.copyWith(clearEquipmentDetailSections: true);
+
+  @override
   Future<void> setSiteDetailLayout(DiveDetailLayout layout) async =>
       state = state.copyWith(siteDetailLayout: layout);
 
@@ -920,6 +962,15 @@ class MockSettingsNotifier extends StateNotifier<AppSettings>
   @override
   Future<void> setProfileMetricsFollowViewport(bool value) async =>
       state = state.copyWith(profileMetricsFollowViewport: value);
+
+  @override
+  Future<void> setProfileZoomMode(ProfileZoomMode mode) async =>
+      state = state.copyWith(
+        profileZoomTimeOnly: mode == ProfileZoomMode.timeOnly,
+        profileMetricsFollowViewport: mode == ProfileZoomMode.timeOnly
+            ? state.profileMetricsFollowViewport
+            : mode == ProfileZoomMode.keepOverlaysInView,
+      );
 
   @override
   Future<void> setPerdixOverlayEnabled(bool value) async =>
@@ -1041,6 +1092,18 @@ Future<List<Override>> getBaseOverrides({
     nearbyLinkManagerProvider.overrideWithValue(
       nearbyLinkManager ?? FakeNearbyLinkManager(),
     ),
+    // The app root starts the manifest subscription poller; a widget test
+    // must not reach a feed, the keychain or the database through it.
+    // Disposed with the scope like the real provider, so the warm-up timer
+    // the app root starts never outlives the test's widget tree.
+    subscriptionPollerSchedulerProvider.overrideWith((ref) {
+      final scheduler = SubscriptionPollerScheduler.forTest(
+        pollAllDue: (_) async => 0,
+        activePollIntervals: () async => const [],
+      );
+      ref.onDispose(scheduler.dispose);
+      return scheduler;
+    }),
     currentDiverIdProvider.overrideWith((ref) => MockCurrentDiverIdNotifier()),
     // Settings > Data health (#3390, #3394) reads live sync, backup, library
     // and media state plus the database file; pages under test get a quiet,

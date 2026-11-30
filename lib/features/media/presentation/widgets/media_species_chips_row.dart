@@ -11,6 +11,7 @@ import 'package:submersion/features/media/presentation/editing/photo_sitting_sho
 import 'package:submersion/features/species_id/domain/entities/media_identification.dart';
 import 'package:submersion/features/species_id/presentation/providers/recorded_nearby_providers.dart';
 import 'package:submersion/features/species_id/presentation/widgets/recorded_nearby_pin.dart';
+import 'package:submersion/features/species_id/presentation/widgets/species_crop_sheet.dart';
 import 'package:submersion/features/species_id/presentation/widgets/suggested_species_section.dart';
 import 'package:submersion/features/media/domain/entities/species_tag_chip.dart';
 import 'package:submersion/features/media/presentation/widgets/viewer_tag_chips.dart';
@@ -36,7 +37,7 @@ class MediaSpeciesChipsRow extends ConsumerWidget {
 
   /// Opens the species sheet from a suggestion, or from a tag the app
   /// applied that awaits the diver's confirm (issue #4727); null leaves both
-  /// shown but inert, as on a locked photo.
+  /// shown but inert, unless [tagsOpenCrops] opens their crops instead.
   final VoidCallback? onSuggestionTap;
 
   /// Opens the whole list, from the "+N" chip; null leaves it inert.
@@ -46,6 +47,16 @@ class MediaSpeciesChipsRow extends ConsumerWidget {
   /// list that marks a suggestion (issue #4668); null marks none.
   final MediaItem? item;
 
+  /// Each tag opens what its species looks like on [item], its crops, as
+  /// on a locked photo or video (issue #5024); else its species page.
+  /// Without [onSuggestionTap], a suggestion opens the crops of the animals
+  /// the app named it for, too.
+  final bool tagsOpenCrops;
+
+  /// Plays the video from a time tapped on a species' crop sheet (issue
+  /// #5032); null shows no times.
+  final ValueChanged<Duration>? onMoment;
+
   const MediaSpeciesChipsRow({
     super.key,
     required this.mediaId,
@@ -53,6 +64,8 @@ class MediaSpeciesChipsRow extends ConsumerWidget {
     this.onSuggestionTap,
     this.onMoreTap,
     this.item,
+    this.tagsOpenCrops = false,
+    this.onMoment,
   });
 
   @override
@@ -76,6 +89,8 @@ class MediaSpeciesChipsRow extends ConsumerWidget {
       onSuggestionTap: onSuggestionTap,
       nearbyRequest: item == null ? null : nearbyRequestForMedia(item),
       overlay: true,
+      cropsOf: tagsOpenCrops ? item : null,
+      onMoment: onMoment,
     );
     if (chips.isEmpty) return const SizedBox.shrink();
     final row = Semantics(
@@ -107,23 +122,26 @@ class MediaSpeciesChipsRow extends ConsumerWidget {
   }
 }
 
-/// The chips for [mediaId]'s species, in the order the viewer shows them:
-/// the diver's tags, the app's tags not yet confirmed, then the app's
+/// The chips for [mediaId]'s species, in the order the viewer shows them: the
+/// diver's tags, the app's tags not yet confirmed, then the app's
 /// suggestions. A tag opens its species page; the others call
-/// [onSuggestionTap], and are inert without it. [openUnconfirmed] has the
-/// app's tags open their species page instead, as the diver's do. A
-/// suggestion on the "Recorded nearby" list read for [nearbyRequest] ends
-/// with a pin. [overlay] draws them as the viewer's compact chips over the
-/// picture, under a [ViewerTagChips.theme] (issue #4921).
+/// [onSuggestionTap], and are inert without it. A suggestion on the "Recorded
+/// nearby" list read for [nearbyRequest] ends with a pin. [overlay] draws
+/// them as the viewer's compact chips over the picture, under a
+/// [ViewerTagChips.theme] (issue #4921). With [cropsOf], every tag, the
+/// diver's or the app's, opens its species' crops on that photo or video
+/// instead (issue #5024); a suggestion does too when [onSuggestionTap] is
+/// null, as on a locked photo, showing the animals the app named it for.
 List<Widget> speciesChipWidgets(
   BuildContext context,
   WidgetRef ref,
   String mediaId,
   EditSession<PhotoRecord>? sitting, {
   VoidCallback? onSuggestionTap,
-  bool openUnconfirmed = false,
   NearbyListRequest? nearbyRequest,
   bool overlay = false,
+  MediaItem? cropsOf,
+  ValueChanged<Duration>? onMoment,
 }) {
   final l10n = context.l10n;
   final chips = speciesChipsShown(ref, mediaId, sitting);
@@ -135,6 +153,26 @@ List<Widget> speciesChipWidgets(
       : Theme.of(context).colorScheme.outline;
   final density = overlay ? ViewerTagChips.density : VisualDensity.compact;
   final iconSize = overlay ? ViewerTagChips.iconSize : 16.0;
+  VoidCallback openTag(SpeciesTagChip chip) => cropsOf == null
+      ? () => context.push('/species/${chip.speciesId}')
+      : () => openSpeciesCrops(
+          context,
+          ref,
+          item: cropsOf,
+          chip: chip,
+          onMoment: onMoment,
+        );
+  VoidCallback? openSuggestion(SpeciesSuggestion s) =>
+      onSuggestionTap ??
+      (cropsOf == null
+          ? null
+          : () => openSuggestionCrops(
+              context,
+              ref,
+              item: cropsOf,
+              suggestion: s,
+              onMoment: onMoment,
+            ));
   return [
     for (final chip in chips)
       if (!chip.unconfirmed)
@@ -145,7 +183,7 @@ List<Widget> speciesChipWidgets(
           label: Text(
             localizedSpeciesName(l10n, chip.speciesId, chip.storedName),
           ),
-          onPressed: () => context.push('/species/${chip.speciesId}'),
+          onPressed: openTag(chip),
           materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
           visualDensity: density,
         ),
@@ -154,9 +192,7 @@ List<Widget> speciesChipWidgets(
       if (chip.unconfirmed)
         _UnconfirmedChip(
           chip: chip,
-          onTap: openUnconfirmed
-              ? () => context.push('/species/${chip.speciesId}')
-              : onSuggestionTap,
+          onTap: cropsOf != null ? openTag(chip) : onSuggestionTap,
           overlay: overlay,
         ),
     for (final s in suggestions)
@@ -167,10 +203,13 @@ List<Widget> speciesChipWidgets(
         label: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // The name alone: a model score is not how often a name is
+            // right, least of all on video (issue #5121). With the add icon
+            // kept from semantics, the label is what says it is a guess.
             Text(
-              l10n.media_species_suggestedChip(
+              candidateDisplayName(l10n, s.top.candidate),
+              semanticsLabel: l10n.media_species_suggestedChipLabel(
                 candidateDisplayName(l10n, s.top.candidate),
-                (s.score * 100).round(),
               ),
             ),
             if (nearbyRequest != null)
@@ -185,7 +224,7 @@ List<Widget> speciesChipWidgets(
         // Unfilled on a sheet; over the picture the viewer's fill.
         backgroundColor: overlay ? null : Colors.transparent,
         side: BorderSide(color: outline),
-        onPressed: onSuggestionTap,
+        onPressed: openSuggestion(s),
         density: density,
       ),
   ];
@@ -193,9 +232,9 @@ List<Widget> speciesChipWidgets(
 
 /// A chip that answers [onPressed]; over the picture with none, a plain
 /// [Chip] instead. A disabled [ActionChip] fades its label and icon to
-/// 38%, lost over a bright picture, and on a locked photo, as the viewer
-/// opens, every suggestion is inert (issue #4921). Off the picture an
-/// inert chip stays a disabled [ActionChip], as before.
+/// 38%, lost over a bright picture, where a suggestion with nothing to
+/// open is inert (issue #4921). Off the picture an inert chip stays a
+/// disabled [ActionChip], as before.
 Widget _chip({
   Key? key,
   required bool overlay,
@@ -235,7 +274,7 @@ Widget _chip({
 /// A species tag the app applied and the diver has not confirmed: drawn
 /// like a tag, with a dashed outline and a small mark, so it never passes
 /// for the diver's own (issue #4727). Tapping opens the species sheet,
-/// where it can be confirmed; inert on a locked photo.
+/// where it can be confirmed; on a locked photo, its crops (issue #5024).
 class _UnconfirmedChip extends StatelessWidget {
   const _UnconfirmedChip({
     required this.chip,

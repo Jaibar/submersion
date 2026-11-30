@@ -243,6 +243,13 @@ const List<DiverDeleteStep> diverGearSteps = [
     entityType: 'equipmentTags',
     where: 'equipment_id IN ($_diverGear)',
   ),
+  // Photos linked to the diver's gear (issue #5046): a photo that survives
+  // the delete loses the link, tombstoned.
+  (
+    table: 'media_equipment',
+    entityType: 'mediaEquipment',
+    where: 'equipment_id IN ($_diverGear)',
+  ),
   // Shares of the diver's gear, and the diver's own shares of other
   // profiles' gear (issue #2046).
   (
@@ -366,6 +373,17 @@ const List<DiverDeleteStep> diverLibrarySteps = [
   (
     table: 'insight_observation_dismissals',
     entityType: 'insightObservationDismissals',
+    where: 'diver_id = ?1',
+  ),
+  // Species covers and practice records (#5027) would cascade too.
+  (
+    table: 'species_covers',
+    entityType: 'speciesCovers',
+    where: 'diver_id = ?1',
+  ),
+  (
+    table: 'species_practice',
+    entityType: 'speciesPractice',
     where: 'diver_id = ?1',
   ),
 ];

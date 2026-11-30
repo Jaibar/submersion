@@ -19,8 +19,11 @@ extension _ViewerBottomPanel on _MediaViewerPageState {
       item: item,
       settings: settings,
       onMomentTap: (tag) => _showMoment(item, tag),
+      onSpeciesMoment: item.isVideo ? (at) => _showMomentAt(item, at) : null,
       sitting: photoSitting,
-      onSuggestionTap: photoSitting == null
+      locked: photoLocked,
+      // Off while an Unlink is held, as the toolbar's Species is (#5126).
+      onSuggestionTap: photoSitting == null || !photoEditable
           ? null
           : () {
               // Read at the tap, as Tag species does.
@@ -42,6 +45,7 @@ extension _ViewerBottomPanel on _MediaViewerPageState {
               controller: video,
               mediaId: item.id,
               audio: _audio,
+              speciesId: widget.focusSpeciesId,
               // The controls hide 3 s after a reveal: hold them up while
               // scrubbing or under the mouse, so the bar is not pulled from
               // under the pointer.
@@ -83,12 +87,20 @@ class _BottomMetadataOverlay extends StatelessWidget {
   /// A video face tag's chip was tapped (issue #1745).
   final ValueChanged<MediaPersonTag>? onMomentTap;
 
+  /// A time on a species' crop sheet was tapped (issue #5032): play the
+  /// video from there. Null for a photo.
+  final ValueChanged<Duration>? onSpeciesMoment;
+
   /// The photo's sitting, whose held tags the chips show (issue #4527).
   final EditSession<PhotoRecord>? sitting;
 
   /// Opens the species sheet from a suggested species (issue #4668); null
   /// while the photo is locked.
   final VoidCallback? onSuggestionTap;
+
+  /// The photo or video is locked: a species tag opens its crops (issue
+  /// #5024).
+  final bool locked;
 
   /// A video's scrub bar, drawn above everything else in the panel; null
   /// for a photo.
@@ -118,8 +130,10 @@ class _BottomMetadataOverlay extends StatelessWidget {
     this.onSetTime,
     this.siteName,
     this.onMomentTap,
+    this.onSpeciesMoment,
     this.sitting,
     this.onSuggestionTap,
+    this.locked = false,
     this.controls,
     this.controlsClearance = 0,
     this.chartClearance = 0,
@@ -217,6 +231,8 @@ class _BottomMetadataOverlay extends StatelessWidget {
                       sitting: sitting,
                       onSuggestionTap: onSuggestionTap,
                       item: item,
+                      tagsOpenCrops: locked,
+                      onMoment: onSpeciesMoment,
                       // Every species, from the "+N" chip: the sheet while
                       // the photo is unlocked, else the list (issue #4825).
                       onMoreTap:
@@ -225,6 +241,7 @@ class _BottomMetadataOverlay extends StatelessWidget {
                             context,
                             item,
                             sitting: sitting,
+                            onMoment: onSpeciesMoment,
                           ),
                     ),
                     // Metadata row, onto a second line where the chart
