@@ -23,6 +23,10 @@ extension BeforeOpenChildColumns on AppDatabase {
     // v287: dive_tanks.passport_id (issue #2650).
     await _assertTankPassportIdColumn();
 
+    // v400: service_records.firmware_version (issue #5104). Every service
+    // record read selects the whole row, for the same reason.
+    await _assertFirmwareRecordColumn();
+
     // v270: the weight name columns (issue #956), defaulted to ''.
     await _assertWeightLabelColumns();
 
@@ -36,6 +40,9 @@ extension BeforeOpenChildColumns on AppDatabase {
 
     // v324: buddy card swap columns (issue #3728).
     await _assertBuddyCardColumns();
+
+    // v404: divers.emergency_tag_share (issue #5060).
+    await _assertEmergencyTagColumn();
 
     // v325: trips.parent_trip_id (issue #3658). Every trip read selects the
     // whole row, for the same reason as the tank columns.
@@ -75,9 +82,27 @@ extension BeforeOpenChildColumns on AppDatabase {
     // v382: dives.hand_set_fields (issue #4909), for the same reason.
     await _assertDiveHandSetFieldsColumn();
 
+    // v384: trip_checklist_items.equipment_id (issue #4934).
+    await _assertTripChecklistEquipmentColumn();
+
+    // v385: trip_equipment.bag_equipment_id and bag_hlc (issue #4945).
+    await _assertTripEquipmentBagColumn();
+
+    // v407: dive_weights.side and weight_preset_entries.side (issue #5028).
+    // Every weight and preset entry read selects the whole row, for the same
+    // reason.
+    await _assertWeightSideColumns();
+
+    // v394: tank_presets.rated_capacity_cuft (issue #800). Every preset read
+    // selects the whole row, for the same reason as the tank columns.
+    await _assertTankPresetRatedCapacityColumn();
+
     // v350: sightings.abundance (issue #4337). Every sighting read selects
     // the whole row, for the same reason as the tank columns.
     await _assertSightingAbundanceColumn();
+
+    // v402: sightings.seen_at_seconds (issue #5092), for the same reason.
+    await _assertSightingSeenAtColumn();
 
     // v357: dive_profile_series.is_edit (issue #4386). Every series read
     // selects the whole row, for the same reason as the tank columns.
@@ -103,6 +128,10 @@ extension BeforeOpenChildColumns on AppDatabase {
     // library_site_notes. Every read of either table selects the whole row.
     await _assertSiteCatalogueAnswersColumns();
 
+    // v388: a dive site's address, contact details and opening hours
+    // (issue #5073). Every site read selects the whole row.
+    await _assertSiteContactHoursColumns();
+
     // v372: buddies.country and buddies.country_code (issue #4457). Every
     // buddy read selects the whole row.
     await _assertBuddyCountryColumns();
@@ -110,5 +139,9 @@ extension BeforeOpenChildColumns on AppDatabase {
     // v373: dive_centers.logo (issue #4460). Every center read selects the
     // whole row.
     await _assertDiveCenterLogoColumn();
+
+    // v405: equipment.catalogue_id and equipment.catalogue_answers (issue
+    // #5118). Every equipment read selects the whole row.
+    await _assertEquipmentCatalogueColumns();
   }
 }

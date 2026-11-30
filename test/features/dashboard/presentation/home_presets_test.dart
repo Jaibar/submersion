@@ -140,15 +140,20 @@ void main() {
         HomePanelType.recentOutings,
       ]);
       expect(panels, isNot(contains(HomePanelType.activityCalendar)));
-      expect(panels[5], HomePanelType.gearService);
+      // Quick Actions shares the outings row at its right; gear follows.
+      expect(panels.sublist(5, 7), [
+        HomePanelType.quickActions,
+        HomePanelType.gearService,
+      ]);
     });
 
     test('Logbook leads with recent outings, then latest vs average', () {
       final panels = homePresetPanels(HomeLayoutPreset.logbook);
-      expect(panels.sublist(0, 6), [
+      expect(panels.sublist(0, 7), [
         HomePanelType.keyNumbers,
         ...waiting,
         HomePanelType.recentOutings,
+        HomePanelType.quickActions,
         HomePanelType.latestVsAverage,
       ]);
     });
@@ -186,4 +191,103 @@ void main() {
       });
     }
   });
+
+  group('quick actions at the top right', () {
+    /// The rows a desktop shows when no "only when relevant" panel has
+    /// anything to say.
+    List<HomeRow> desktopRows(List<HomePanelType> visible) => packHomeRows([
+      for (final p in visible)
+        if (!homePanelSpec(p).conditional) p,
+    ], HomeWidthTier.desktop);
+
+    test('every preset closes its first row under key numbers with it', () {
+      for (final preset in HomeLayoutPreset.values) {
+        final rows = desktopRows(homePresetPanels(preset));
+        expect(rows.first.panels, [HomePanelType.keyNumbers]);
+        expect(
+          rows[1].panels.last,
+          HomePanelType.quickActions,
+          reason: preset.name,
+        );
+      }
+    });
+
+    test('a fresh install shows it, even if an old Home hid the card', () {
+      final layout = resolveHomeLayout(
+        storedOrder: null,
+        storedHidden: null,
+        legacyHiddenCards: const {'quickActions'},
+      );
+      expect(layout.visible, contains(HomePanelType.quickActions));
+    });
+
+    test('a saved preset layout gets it once and is still that preset', () {
+      // Balanced as saved before Quick Actions joined it.
+      final old = [
+        for (final p in homePresetPanels(HomeLayoutPreset.balanced))
+          if (p != HomePanelType.quickActions) p,
+      ];
+      final layout = resolveHomeLayout(
+        storedOrder: [
+          for (final p in HomePanelType.values)
+            if (p != HomePanelType.quickActions) p.name,
+        ]..sort((a, b) => _rank(old, a).compareTo(_rank(old, b))),
+        storedHidden: {
+          for (final p in HomePanelType.values)
+            if (!old.contains(p)) p.name,
+        },
+        legacyHiddenCards: const {},
+        quickActionsPlaced: false,
+      );
+      expect(layout.visible, contains(HomePanelType.quickActions));
+      expect(matchingPreset(layout), HomeLayoutPreset.balanced);
+    });
+
+    test('a custom layout gets it beside its first content panel', () {
+      final layout = resolveHomeLayout(
+        storedOrder: [
+          HomePanelType.keyNumbers.name,
+          HomePanelType.latestProfile.name,
+          HomePanelType.recentDives.name,
+          HomePanelType.gasMix.name,
+        ],
+        storedHidden: {HomePanelType.quickActions.name},
+        legacyHiddenCards: const {},
+        quickActionsPlaced: false,
+      );
+      expect(layout.visible.take(4), [
+        HomePanelType.keyNumbers,
+        HomePanelType.latestProfile,
+        HomePanelType.quickActions,
+        HomePanelType.recentDives,
+      ]);
+    });
+
+    test('once placed, a diver who hides it keeps it hidden', () {
+      final layout = resolveHomeLayout(
+        storedOrder: [for (final p in HomePanelType.values) p.name],
+        storedHidden: {HomePanelType.quickActions.name},
+        legacyHiddenCards: const {},
+        quickActionsPlaced: true,
+      );
+      expect(layout.visible, isNot(contains(HomePanelType.quickActions)));
+    });
+
+    test('homePlaceQuickActions follows a full-width first panel', () {
+      expect(
+        homePlaceQuickActions([
+          HomePanelType.keyNumbers,
+          HomePanelType.recentSitesMap,
+        ]).last,
+        HomePanelType.quickActions,
+      );
+    });
+  });
+}
+
+int _rank(List<HomePanelType> shown, String name) {
+  final i = shown.indexWhere((p) => p.name == name);
+  return i == -1
+      ? 1000 + HomePanelType.values.indexWhere((p) => p.name == name)
+      : i;
 }

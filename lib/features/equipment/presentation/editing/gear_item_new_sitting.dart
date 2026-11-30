@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import 'package:submersion/core/constants/enums.dart';
+import 'package:submersion/core/constants/equipment_detail_sections.dart';
 import 'package:submersion/core/data/visibility/shared_item_policy.dart';
 import 'package:submersion/core/services/logger_service.dart';
 import 'package:submersion/features/divers/presentation/providers/diver_providers.dart';
@@ -12,6 +13,7 @@ import 'package:submersion/features/equipment/domain/constants/equipment_fitting
 import 'package:submersion/features/equipment/domain/entities/equipment_item.dart';
 import 'package:submersion/features/equipment/domain/entities/equipment_location.dart';
 import 'package:submersion/features/equipment/domain/services/equipment_clone_seed.dart';
+import 'package:submersion/features/equipment/presentation/editing/equipment_detail_section_cards.dart';
 import 'package:submersion/features/equipment/presentation/editing/gear_item_card_ids.dart';
 import 'package:submersion/features/equipment/presentation/editing/gear_item_edit_fields.dart';
 import 'package:submersion/features/equipment/presentation/editing/gear_item_header_editor.dart';
@@ -24,6 +26,9 @@ import 'package:submersion/features/settings/presentation/providers/settings_pro
 import 'package:submersion/features/tags/domain/entities/tag.dart';
 import 'package:submersion/shared/widgets/record_editing/edit_session.dart';
 import 'package:submersion/shared/widgets/record_editing/record_creating.dart';
+import 'package:submersion/features/buddies/presentation/providers/buddy_providers.dart';
+import 'package:submersion/features/dive_centers/presentation/providers/dive_center_providers.dart';
+import 'package:submersion/features/equipment/domain/constants/equipment_attribute_catalog.dart';
 
 /// A new gear item's sitting (issue #4527, phase 3, plan 11): what its
 /// opener asks for, its seed, a clone's copy of another item, the cards
@@ -116,9 +121,21 @@ Future<GearCloneSource?> readGearClone(
     final place = places[itemId];
     return place != null && mine.any((l) => l.id == place.id) ? place : null;
   }, 'place');
+  final copy = cloneFormSeed(source, copyName: copyName);
+  // A seller link only to the diver's own buddy or centre (issue #5140):
+  // shared gear's owner sold it through their contacts, so the clone keeps
+  // the name alone.
+  final ownSeller = await _readOrNull(() async {
+    final buddies = await read(allBuddiesProvider.future);
+    final centers = await read(allDiveCentersProvider.future);
+    return (copy.sellerBuddyId == null ||
+            buddies.any((b) => b.id == copy.sellerBuddyId)) &&
+        (copy.sellerDiveCenterId == null ||
+            centers.any((c) => c.id == copy.sellerDiveCenterId));
+  }, 'seller');
   return (
     sourceId: itemId,
-    copy: cloneFormSeed(source, copyName: copyName),
+    copy: ownSeller == true ? copy : copy.copyWith(clearSellerLinks: true),
     ownTags: [
       for (final t in tags ?? const <Tag>[])
         if (isOwnOrUnowned(ownerId: t.diverId, activeDiverId: diverId)) t,
@@ -146,6 +163,23 @@ final List<String> newGearItemLaidOut = List.unmodifiable([
   GearItemCardId.details.name,
   GearItemCardId.location.name,
 ]);
+
+/// [newGearItemLaidOut] less the cards of [sections] switched off (issue
+/// #4975), which wait on the add strip instead. The header block is no
+/// section, so it always opens.
+List<String> newGearItemLaidOutFor(
+  List<EquipmentDetailSectionConfig> sections,
+) {
+  final hidden = {
+    for (final section in sections)
+      if (!section.visible)
+        if (equipmentDetailSectionCards[section.id] case final card?) card.name,
+  };
+  return [
+    for (final id in newGearItemLaidOut)
+      if (!hidden.contains(id)) id,
+  ];
+}
 
 const _cloneExtrasKey = 'equipment.new.cloneExtras';
 
@@ -188,8 +222,17 @@ Future<void> applyNewGearItemPrefill(
           if (a.isCustom) a,
       ]);
     for (final a in copy.attributes) {
-      if (!a.isCustom) session.set(gearAttributeField(a.key), a);
+      // The retailer is the Seller's name, set with its link below.
+      if (!a.isCustom && a.key != EquipmentAttrKeys.retailer) {
+        session.set(gearAttributeField(a.key), a);
+      }
     }
+    // Who sold the source (issue #5140), so the Seller field shows it.
+    session.set(gearSellerField, (
+      buddyId: copy.sellerBuddyId,
+      centerId: copy.sellerDiveCenterId,
+      name: copy.retailer ?? '',
+    ));
     final itemId = session.stored.id;
     // The item's first move, held as a move made on its Location card is,
     // so the card shows the place and a move made by hand replaces it.

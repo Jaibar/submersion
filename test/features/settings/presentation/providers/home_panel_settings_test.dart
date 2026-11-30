@@ -70,7 +70,7 @@ void main() {
   group('Home panel settings persistence', () {
     late ProviderContainer container;
 
-    Future<void> makeContainer() async {
+    Future<void> makeContainer({DiverRepository? divers}) async {
       final prefs = await SharedPreferences.getInstance();
       container = ProviderContainer(
         overrides: [
@@ -78,7 +78,9 @@ void main() {
           diverSettingsRepositoryProvider.overrideWithValue(
             _InMemorySettingsRepository(),
           ),
-          diverRepositoryProvider.overrideWithValue(_EmptyDiverRepository()),
+          diverRepositoryProvider.overrideWithValue(
+            divers ?? _EmptyDiverRepository(),
+          ),
           currentDiverIdProvider.overrideWith((ref) => _NullDiverIdNotifier()),
         ],
       );
@@ -156,6 +158,32 @@ void main() {
       final settings = container.read(settingsProvider);
       expect(settings.homePanelOrder, isNull);
       expect(settings.hiddenHomeKeyNumbers, isNull);
+    });
+
+    test(
+      'quick actions start unplaced and saving a layout places them',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        await makeContainer();
+        expect(
+          container.read(settingsProvider).homeQuickActionsPlaced,
+          isFalse,
+        );
+        await container
+            .read(settingsProvider.notifier)
+            .setHomePanelLayout(order: const ['keyNumbers'], hidden: const {});
+        expect(container.read(settingsProvider).homeQuickActionsPlaced, isTrue);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getBool(SettingsKeys.homeQuickActionsPlaced), isTrue);
+      },
+    );
+
+    test('the placed flag loads on startup', () async {
+      SharedPreferences.setMockInitialValues({
+        SettingsKeys.homeQuickActionsPlaced: true,
+      });
+      await makeContainer();
+      expect(container.read(settingsProvider).homeQuickActionsPlaced, isTrue);
     });
 
     test('setHiddenHomeKeyNumbers persists the set', () async {

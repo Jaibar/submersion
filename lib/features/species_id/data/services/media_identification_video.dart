@@ -133,6 +133,18 @@ extension _VideoScanning on MediaIdentificationService {
   bool _freshWaiting(_Job job) =>
       (job.fromRun ? _runWaiting : _waiting)[job.item.id]?.fresh ?? false;
 
+  /// The scan of [job]'s video has read on to [progress] inside a chunk
+  /// (issue #5141). Watchers are told once a whole percent is passed, which
+  /// is as fine as the menu shows it, not at every frame.
+  void _scanMoved(_Job job, double progress) {
+    if (!identical(_running, job)) return;
+    final before = _videoProgress;
+    _videoProgress = progress;
+    if (before == null || (progress * 100).floor() != (before * 100).floor()) {
+      _changed();
+    }
+  }
+
   /// Scans [job]'s video a chunk at a time from [from]. Between chunks it
   /// stops when the video was left, another logbook opened, a pack change
   /// or a newer request is waiting (then it returns true, to be put back),
@@ -154,7 +166,8 @@ extension _VideoScanning on MediaIdentificationService {
     } on Object catch (e) {
       _log.debug('Naming without a worker isolate', error: e);
     }
-    final scan = VideoIdentificationScan(
+    late final VideoIdentificationScan scan;
+    scan = VideoIdentificationScan(
       engine: _engine,
       pack: pack,
       identifications: _identifications,
@@ -178,6 +191,7 @@ extension _VideoScanning on MediaIdentificationService {
         await _ensureLoaded(pack);
       },
       memoryReadout: _memoryReadout,
+      onProgress: () => _scanMoved(job, scan.progress),
       keepGoing: () =>
           !job.stopForLeaving() &&
           !_disposed &&
@@ -221,6 +235,10 @@ extension _VideoScanning on MediaIdentificationService {
         // The chip row and sheet agree with the labels, which reconcile in
         // memory, while the scan is still running (issue #4709).
         await reconcile(job.item.id);
+        // Then only the clearest crops of each species stay (issue #5032).
+        if (_databaseGeneration() == generation) {
+          await _capper.cap(job.item.id);
+        }
         _videoProgress = scan.progress;
         _changed();
         if (!more) {
@@ -242,6 +260,10 @@ extension _VideoScanning on MediaIdentificationService {
       }
       return false;
     } finally {
+      // A finish names and stores the tracks still open, with their crops.
+      if (_databaseGeneration() == generation) {
+        await _capper.cap(job.item.id);
+      }
       _armIdleUnload();
       await worker?.close();
     }

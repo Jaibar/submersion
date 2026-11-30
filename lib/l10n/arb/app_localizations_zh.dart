@@ -597,6 +597,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get enum_equipmentField_location_short => '位置';
 
   @override
+  String get enum_equipmentField_firmware => '固件';
+
+  @override
+  String get enum_equipmentField_firmware_short => '固件';
+
+  @override
   String get equipment_set_noLongerShared => '已不再共享';
 
   @override
@@ -3496,6 +3502,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get buddies_linkedProfile_chip => '个人资料';
 
   @override
+  String buddies_listTile_semanticsWithCountry(String name, String country) {
+    return '$name、$country';
+  }
+
+  @override
   String get buddies_linkedProfile_link => '关联';
 
   @override
@@ -4698,7 +4709,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get checklists_replaceTemplate_confirm => '更换';
 
   @override
+  String get checklists_addGear => '添加装备';
+
+  @override
+  String get checklists_addGearSet => '添加装备套装';
+
+  @override
+  String get checklists_addGear_cylindersOnGearTab => '气瓶请在装备标签页中添加。';
+
+  @override
   String get checklists_addItem => '添加事项';
+
+  @override
+  String get checklists_toPack => '待打包';
+
+  @override
+  String get checklists_packed => '已打包';
 
   @override
   String get checklists_item_titleLabel => '标题';
@@ -5790,6 +5816,37 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get courses_requirement_kind_dive => '潜水要求';
+
+  @override
+  String get courses_requirement_kind_ccrHours => 'CCR 时长';
+
+  @override
+  String get courses_requirement_kind_diveQuery => '符合搜索条件的潜水';
+
+  @override
+  String get courses_requirement_field_targetHours => '所需小时数';
+
+  @override
+  String get courses_requirement_field_rebreather => '循环呼吸器';
+
+  @override
+  String get courses_requirement_anyRebreather => '任意循环呼吸器';
+
+  @override
+  String get courses_requirement_rebreatherRemoved => '已移除的循环呼吸器';
+
+  @override
+  String get courses_requirement_field_query => '潜水搜索';
+
+  @override
+  String courses_requirement_hoursProgress(String hours, int target) {
+    return '$hours / $target 小时';
+  }
+
+  @override
+  String courses_requirement_matchProgress(int count, int target) {
+    return '$count / $target 次符合条件的潜水';
+  }
 
   @override
   String get courses_requirement_suggestions => '建议的潜水';
@@ -7513,6 +7570,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveLog_detail_section_marineLife => '物种';
 
   @override
+  String diveLog_detail_sightingDepthRange(String from, String to) {
+    return '$from 至 $to';
+  }
+
+  @override
+  String diveLog_detail_sightingSeenAt(String time) {
+    return '下潜后 $time';
+  }
+
+  @override
+  String diveLog_detail_semantics_showOnProfile(String name, String depth) {
+    return '在剖面图上显示$name，$depth';
+  }
+
+  @override
   String diveLog_detail_sightingPhotos(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -7521,6 +7593,22 @@ class AppLocalizationsZh extends AppLocalizations {
       one: '1 张照片',
     );
     return '$_temp0';
+  }
+
+  @override
+  String diveLog_detail_sightingVideos(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个视频',
+      one: '1 个视频',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String diveLog_detail_sightingPhotosAndVideos(String photos, String videos) {
+    return '$photos，$videos';
   }
 
   @override
@@ -7619,6 +7707,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get diveLog_diveMode_title => '潜水模式';
+
+  @override
+  String get diveLog_editSighting_seenAt => '看见于';
+
+  @override
+  String get diveLog_editSighting_seenAtClear => '清除时间';
 
   @override
   String get diveLog_editSighting_notes => '备注';
@@ -7895,6 +7989,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveLog_edit_planned_switchSubtitle => '等待潜水电脑数据。记录前没有潜水编号。';
 
   @override
+  String get diveLog_planned_datedAhead => '日期晚于明天。要记录它，请将入水改为潜水当天。';
+
+  @override
   String get diveLog_edit_profile_draw => '绘制潜水曲线';
 
   @override
@@ -8132,6 +8229,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get diveLog_edit_tooltip_removeWeight => '移除';
+
+  @override
+  String get diveLog_weight_side_label => '左右侧';
+
+  @override
+  String get diveLog_weight_side_both => '两侧';
+
+  @override
+  String get diveLog_weight_side_left => '左';
+
+  @override
+  String get diveLog_weight_side_right => '右';
 
   @override
   String diveLog_edit_tripSuggested(Object name) {
@@ -8722,6 +8831,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveLog_legend_label_computerRmv => 'RMV（电脑）';
 
   @override
+  String get diveLog_legend_label_trim => '纵倾';
+
+  @override
   String get diveLog_legend_source_dc => '潜水电脑';
 
   @override
@@ -8749,10 +8861,22 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveLog_chartSection_tankPressures => '气瓶压力';
 
   @override
-  String get diveLog_chartOption_metricsFollowViewport => '保持叠加层在视图内';
+  String get diveLog_chartOption_tooltipFollowsCursor => '提示框跟随光标';
 
   @override
-  String get diveLog_chartOption_tooltipFollowsCursor => '提示框跟随光标';
+  String get diveLog_chartOption_zoom => '缩放';
+
+  @override
+  String get diveLog_chartOption_zoom_magnify => '双轴，放大叠加层';
+
+  @override
+  String get diveLog_chartOption_zoom_keepInView => '双轴，保持叠加层在视图内';
+
+  @override
+  String get diveLog_chartOption_zoom_timeOnly => '仅时间';
+
+  @override
+  String get diveLog_chartOption_rightAxis => '右轴';
 
   @override
   String get diveLog_pressure_estimatedSuffix => '(估算)';
@@ -10391,6 +10515,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveLog_tank_label_startPressure => '起始压力';
 
   @override
+  String get diveLog_tank_managePresets => '管理预设';
+
+  @override
   String get diveLog_tank_label_tankPreset => '气瓶预设';
 
   @override
@@ -11394,6 +11521,139 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveSites_detail_section_access => '到达与后勤';
 
   @override
+  String get diveSites_detail_section_contact => '联系方式';
+
+  @override
+  String get diveSites_detail_section_openingHours => '营业时间';
+
+  @override
+  String get diveSites_contact_mapsFailed => '无法打开地图';
+
+  @override
+  String get diveSites_contact_linkFailed => '无法打开链接';
+
+  @override
+  String get diveSites_contact_directions => '路线';
+
+  @override
+  String get diveSites_contact_address => '地址';
+
+  @override
+  String get diveSites_contact_phone => '电话';
+
+  @override
+  String get diveSites_contact_email => '电子邮件';
+
+  @override
+  String get diveSites_contact_website => '网站';
+
+  @override
+  String get diveSites_hours_alwaysOpen => '全天候营业';
+
+  @override
+  String get diveSites_hours_addSchedule => '添加时间表';
+
+  @override
+  String get diveSites_hours_scheduleName => '名称';
+
+  @override
+  String get diveSites_hours_scheduleName_hint => '夏季';
+
+  @override
+  String get diveSites_hours_seasonal => '季节性';
+
+  @override
+  String get diveSites_hours_seasonFrom => '从';
+
+  @override
+  String get diveSites_hours_seasonTo => '到';
+
+  @override
+  String get diveSites_hours_deleteSchedule => '删除时间表';
+
+  @override
+  String get diveSites_hours_closed => '关闭';
+
+  @override
+  String get diveSites_hours_open24h => '24 小时营业';
+
+  @override
+  String get diveSites_hours_kindHours => '时段';
+
+  @override
+  String get diveSites_hours_addRange => '添加时段';
+
+  @override
+  String get diveSites_hours_removeRange => '移除时段';
+
+  @override
+  String get diveSites_hours_copyDay => '复制到其他日期';
+
+  @override
+  String diveSites_hours_copyTitle(String day) {
+    return '将$day复制到';
+  }
+
+  @override
+  String get diveSites_hours_selectAll => '全选';
+
+  @override
+  String get diveSites_hours_copy => '复制';
+
+  @override
+  String get diveSites_hours_note => '备注';
+
+  @override
+  String get diveSites_hours_note_hint => '请电话预约时段，法定节假日休息';
+
+  @override
+  String get diveSites_hours_invalid => '部分时段重叠，或在开始前就结束';
+
+  @override
+  String get diveSites_hours_noSchedule => '尚无每周营业时间';
+
+  @override
+  String diveSites_hours_openUntil(String time) {
+    return '营业中，$time关闭';
+  }
+
+  @override
+  String get diveSites_hours_openNoClose => '营业中';
+
+  @override
+  String diveSites_hours_closedOpensAt(String when) {
+    return '已关闭，$when开放';
+  }
+
+  @override
+  String diveSites_hours_closedForSeason(String date) {
+    return '季节性关闭，$date开放';
+  }
+
+  @override
+  String get diveSites_hours_closedNow => '已关闭';
+
+  @override
+  String diveSites_hours_span(String from, String to) {
+    return '$from至$to';
+  }
+
+  @override
+  String diveSites_hours_namedSeason(String name, String season) {
+    return '$name，$season';
+  }
+
+  @override
+  String diveSites_merge_hoursSchedules(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个时间表',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get diveSites_detail_section_altitude => '高海拔';
 
   @override
@@ -11503,6 +11763,37 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get diveSites_edit_access_parkingInfo_hint => '停车位、费用、提示';
+
+  @override
+  String get diveSites_edit_contact_address_label => '地址';
+
+  @override
+  String get diveSites_edit_contact_address_hint => '街道、城镇和邮政编码';
+
+  @override
+  String get diveSites_edit_contact_phone_label => '电话';
+
+  @override
+  String get diveSites_edit_contact_phone_hint => '预订或业主电话';
+
+  @override
+  String get diveSites_edit_contact_email_label => '电子邮件';
+
+  @override
+  String get diveSites_edit_contact_email_hint => 'name@example.com';
+
+  @override
+  String get diveSites_edit_contact_website_label => '网站';
+
+  @override
+  String get diveSites_edit_contact_website_hint => 'example.com';
+
+  @override
+  String get diveSites_edit_contact_emailInvalid =>
+      '请输入电子邮件地址，例如 name@example.com';
+
+  @override
+  String get diveSites_edit_contact_websiteInvalid => '请输入网址，例如 example.com';
 
   @override
   String get diveSites_edit_access_parkingInfo_label => '停车信息';
@@ -11924,6 +12215,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveSites_import_quickSearch_maldives => '马尔代夫';
 
   @override
+  String get diveSites_import_quickSearch_mediterranean => '地中海';
+
+  @override
   String get diveSites_import_quickSearch_philippines => '菲律宾';
 
   @override
@@ -12168,6 +12462,65 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveSites_backfill_offline => '地点查找不可用。请检查网络连接后重试。';
 
   @override
+  String get diveSites_backfill_confirm_mayStayEmpty =>
+      '部分字段可能仍为空：OpenStreetMap 通常没有泳池、天然井或采石场的水域，也没有离岸潜点的城镇。';
+
+  @override
+  String diveSites_backfill_confirm_alreadyLookedUp(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '另有 $count 个潜点已查找过，OpenStreetMap 没有更多信息。',
+      one: '另有 1 个潜点已查找过，OpenStreetMap 没有更多信息。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String diveSites_backfill_nothingNew(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个潜点仍有空白的位置信息，但 OpenStreetMap 没有更多信息。移动潜点或清空其某个字段后，会再次列入。',
+      one: '1 个潜点仍有空白的位置信息，但 OpenStreetMap 没有更多信息。移动潜点或清空其某个字段后，会再次列入。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String diveSites_backfill_summary_updated(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已更新 $count 个潜点。',
+      one: '已更新 1 个潜点。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String diveSites_backfill_summary_nothingToAdd(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'OpenStreetMap 没有可为 $count 个潜点补充的信息。',
+      one: 'OpenStreetMap 没有可为 1 个潜点补充的信息。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String diveSites_backfill_summary_failed(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 次查找失败。',
+      one: '1 次查找失败。',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get diveSites_list_menu_refreshPlaceNames => '刷新地名';
 
   @override
@@ -12282,6 +12635,25 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String diveSites_gapReview_sectionUpdated(int count) {
+    return '目录中已更新（$count）';
+  }
+
+  @override
+  String diveSites_gapReview_changed(String fields) {
+    return '已更改：$fields';
+  }
+
+  @override
+  String diveSites_gapReview_changedField(
+    String field,
+    String value,
+    String yours,
+  ) {
+    return '$field $value（你的值 $yours）';
+  }
+
+  @override
   String get diveSites_gapReview_empty => '你的潜水点已包含内置目录中的全部相关信息。';
 
   @override
@@ -12336,6 +12708,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveSites_gapCompare_yours => '你的潜水点';
 
   @override
+  String diveSites_gapCompare_was(String value) {
+    return '原为 $value';
+  }
+
+  @override
   String get diveSites_gapCompare_record => '内置记录';
 
   @override
@@ -12376,6 +12753,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get diveSites_gapLine_linked => '内置目录中有此潜水点的更多详情。';
+
+  @override
+  String get diveSites_gapLine_updated => '内置目录中有此潜水点的更新详情。';
 
   @override
   String get diveSites_gapLine_unlinked => '内置目录中可能有此潜水点。';
@@ -13581,6 +13961,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get enum_equipmentType_harness => '背带';
+
+  @override
+  String get equipment_searchWords_cylinder => '罐, 钢瓶, 气罐, 备用瓶';
+
+  @override
+  String get equipment_searchWords_tankBand => '瓶带, cam band';
 
   @override
   String get enum_equipmentType_tankBand => '气瓶绑带';
@@ -16092,6 +16478,51 @@ class AppLocalizationsZh extends AppLocalizations {
   String get equipment_edit_typeLockedHelper => '已连接的潜水电脑或发射器会保留其类型。';
 
   @override
+  String get equipment_suggest_link => '找不到合适的类型？建议一个类别';
+
+  @override
+  String get equipment_suggest_title => '建议类别';
+
+  @override
+  String get equipment_suggest_intro =>
+      '这会在 GitHub 上打开一个预填好的功能请求。你可以检查后从浏览器提交。';
+
+  @override
+  String get equipment_suggest_kindQuestion => '你要建议什么？';
+
+  @override
+  String get equipment_suggest_kindCategory => '新的装备类型';
+
+  @override
+  String get equipment_suggest_kindSubcategory => '现有类型的新款式';
+
+  @override
+  String get equipment_suggest_nameLabel => '名称';
+
+  @override
+  String get equipment_suggest_parentSubcategoryLabel => '所属类型';
+
+  @override
+  String get equipment_suggest_parentCategoryLabel => '最接近的现有类型';
+
+  @override
+  String get equipment_suggest_parentNone => '无';
+
+  @override
+  String get equipment_suggest_reasonLabel => '为什么需要它？';
+
+  @override
+  String get equipment_suggest_reasonHint => '它与现有类型有何不同？';
+
+  @override
+  String equipment_suggest_includeExample(String example) {
+    return '将此装备作为示例（$example）';
+  }
+
+  @override
+  String get equipment_suggest_open => '在 GitHub 中打开';
+
+  @override
   String get equipment_edit_useCustomReminders => '使用自定义提醒';
 
   @override
@@ -16476,6 +16907,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get equipment_list_collapseAllGroups => '全部折叠';
 
   @override
+  String get equipment_list_showParts => '显示部件';
+
+  @override
+  String get equipment_list_hideParts => '隐藏部件';
+
+  @override
+  String equipment_list_partCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个部件',
+      one: '1 个部件',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get equipment_location_activeFilter => '位置';
 
   @override
@@ -16491,6 +16939,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get equipment_arrange_groupByLocationSubtitle => '每个地点一个标题，仅限此页';
+
+  @override
+  String get equipment_arrange_nestParts => '在所属组合下显示部件';
+
+  @override
+  String get equipment_arrange_nestPartsSubtitle => '将每个组合的部件折叠在其下';
 
   @override
   String get equipment_locations_title => '位置';
@@ -16793,6 +17247,125 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get equipment_serviceCategory_calibration => '校准';
+
+  @override
+  String get equipment_serviceCategory_firmwareUpdate => '固件更新';
+
+  @override
+  String firmware_history_updatedTo(String version) {
+    return '固件已更新至 $version';
+  }
+
+  @override
+  String firmware_history_changedTo(String version) {
+    return '固件已更改为 $version';
+  }
+
+  @override
+  String get firmware_card_title => '固件';
+
+  @override
+  String get firmware_badge_updateAvailable => '有可用更新';
+
+  @override
+  String firmware_home_version(String version) {
+    return '固件 $version';
+  }
+
+  @override
+  String firmware_column_update(String installed, String latest) {
+    return '$installed（更新：$latest）';
+  }
+
+  @override
+  String firmware_home_more(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '还有 $count 个固件更新',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String firmware_notify_title(String item) {
+    return '$item 的固件更新';
+  }
+
+  @override
+  String firmware_notify_body(String version) {
+    return '$version 已可用。点按查看发行说明。';
+  }
+
+  @override
+  String firmware_notify_bodySafety(String version) {
+    return '$version 是安全更新。点按查看发行说明。';
+  }
+
+  @override
+  String get firmware_notify_summaryTitle => '有可用的固件更新';
+
+  @override
+  String get firmware_notify_summaryBody => '点按查看哪些装备有更新的固件。';
+
+  @override
+  String get firmware_card_installed => '已安装';
+
+  @override
+  String get firmware_card_notRecorded => '未记录';
+
+  @override
+  String firmware_card_updateAvailable(String version) {
+    return '有可用更新：$version';
+  }
+
+  @override
+  String get firmware_card_upToDate => '已是最新';
+
+  @override
+  String firmware_card_unknownVersion(String version) {
+    return '不在固件列表中。最新：$version';
+  }
+
+  @override
+  String firmware_card_noVersion(String version) {
+    return '最新：$version。记录您的版本以进行比较。';
+  }
+
+  @override
+  String get firmware_card_safety => '安全';
+
+  @override
+  String get firmware_card_releaseNotes => '发行说明';
+
+  @override
+  String get firmware_card_howToUpdate => '如何更新';
+
+  @override
+  String firmware_card_showAll(int count) {
+    return '显示全部版本（$count）';
+  }
+
+  @override
+  String get firmware_card_showFewer => '收起';
+
+  @override
+  String get firmware_card_log => '记录固件更新';
+
+  @override
+  String get firmware_log_version => '新版本';
+
+  @override
+  String get firmware_log_versionRequired => '请输入版本';
+
+  @override
+  String get firmware_log_date => '日期';
+
+  @override
+  String get firmware_log_notes => '备注';
+
+  @override
+  String get firmware_log_saveFailed => '无法保存更新。请重试。';
 
   @override
   String get equipment_serviceCategory_warranty => '保修服务';
@@ -17416,6 +17989,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get gasCalculators_consumption_diveTime => '潜水时间';
+
+  @override
+  String gasCalculators_consumption_semantics(
+    String volume,
+    String volumeSymbol,
+    String pressure,
+    String pressureSymbol,
+    String exceeds,
+  ) {
+    String _temp0 = intl.Intl.selectLogic(exceeds, {
+      'yes': '。警告：超出气瓶容量',
+      'other': '',
+    });
+    return '气体消耗：$volume $volumeSymbol，$pressure $pressureSymbol$_temp0';
+  }
 
   @override
   String gasCalculators_consumption_exceedsTank(
@@ -18398,6 +18986,47 @@ class AppLocalizationsZh extends AppLocalizations {
   String get marineLife_speciesDetail_statsError => '无法加载目击统计';
 
   @override
+  String get marineLife_speciesDetail_firstSeenLabel => '首次看到';
+
+  @override
+  String get marineLife_speciesDetail_lastSeenLabel => '最近看到';
+
+  @override
+  String get marineLife_speciesDetail_depthSeasonTitle => '深度与季节';
+
+  @override
+  String get marineLife_speciesDetail_photoDepths => '照片深度';
+
+  @override
+  String get marineLife_speciesDetail_diveMaxDepth => '潜水最大深度';
+
+  @override
+  String get marineLife_speciesDetail_byMonth => '每月潜水次数';
+
+  @override
+  String get marineLife_speciesDetail_timelineTitle => '时间线';
+
+  @override
+  String get marineLife_speciesDetail_useAsCover => '设为封面';
+
+  @override
+  String get marineLife_speciesDetail_removeCover => '移除封面';
+
+  @override
+  String get marineLife_speciesDetail_cover => '封面';
+
+  @override
+  String get marineLife_speciesDetail_findPhotos => '查找照片';
+
+  @override
+  String get marineLife_speciesDetail_openMedia => '打开照片或视频';
+
+  @override
+  String marineLife_speciesDetail_timelineDive(String date) {
+    return '$date 的潜水';
+  }
+
+  @override
   String marineLife_speciesDetail_taxonomyClassLabel(Object className) {
     return '分类纲：$className';
   }
@@ -18546,9 +19175,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get marineLife_suggest_couldNotOpen => '无法打开浏览器';
-
-  @override
-  String get marineLife_suggest_copyLink => '复制链接';
 
   @override
   String get marineLife_editCard_photos => '照片';
@@ -18721,6 +19347,127 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get marineLife_speciesPage_retry => '重试';
+
+  @override
+  String get marineLife_speciesPage_headerSpecies => '物种';
+
+  @override
+  String marineLife_speciesPage_headerNewIn(String year) {
+    return '$year年新增';
+  }
+
+  @override
+  String get marineLife_speciesPage_headerGrowth => '物种清单增长';
+
+  @override
+  String marineLife_speciesPage_withoutPhoto(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 种没有照片',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get marineLife_speciesPage_groupByTooltip => '分组方式';
+
+  @override
+  String get marineLife_speciesPage_groupBy_none => '不分组';
+
+  @override
+  String get marineLife_speciesPage_groupBy_category => '类别';
+
+  @override
+  String get marineLife_speciesPage_groupBy_firstSeen => '首次看到的年份';
+
+  @override
+  String get marineLife_speciesPage_groupBy_trip => '行程';
+
+  @override
+  String get marineLife_speciesPage_groupBy_site => '潜点';
+
+  @override
+  String get marineLife_speciesPage_noTrip => '无行程';
+
+  @override
+  String get marineLife_speciesPage_noSite => '无潜点';
+
+  @override
+  String get marineLife_speciesPage_seeAll => '查看全部';
+
+  @override
+  String get marineLife_speciesPage_showList => '以列表显示';
+
+  @override
+  String get marineLife_speciesPage_showCards => '以卡片显示';
+
+  @override
+  String get marineLife_speciesPage_practiceTooltip => '练习识别物种';
+
+  @override
+  String get marineLife_speciesPage_firstSeenHere => '首次在此看到';
+
+  @override
+  String get marineLife_rarity_new => '新';
+
+  @override
+  String get marineLife_rarity_seenOnce => '只见过一次';
+
+  @override
+  String get marineLife_rarity_notSeenLately => '许久未见';
+
+  @override
+  String get marineLife_rarity_mastered => '已掌握';
+
+  @override
+  String get marineLife_practice_title => '物种识别练习';
+
+  @override
+  String get marineLife_practice_notEnough =>
+      '练习至少需要 4 个带有已确认照片裁剪的物种。请为看到的物种标记并确认照片，然后再回来。';
+
+  @override
+  String get marineLife_practice_back => '返回物种';
+
+  @override
+  String marineLife_practice_progress(int current, int total) {
+    return '第 $current / $total 题';
+  }
+
+  @override
+  String get marineLife_practice_question => '这是什么物种？';
+
+  @override
+  String get marineLife_practice_scientificNames => '学名';
+
+  @override
+  String get marineLife_practice_right => '正确';
+
+  @override
+  String marineLife_practice_wrong(String name) {
+    return '差一点：正确答案是 $name';
+  }
+
+  @override
+  String get marineLife_practice_next => '下一题';
+
+  @override
+  String get marineLife_practice_finish => '查看结果';
+
+  @override
+  String marineLife_practice_score(int right, int total) {
+    return '$total 题答对 $right 题';
+  }
+
+  @override
+  String get marineLife_practice_missedTitle => '需要再练习';
+
+  @override
+  String get marineLife_practice_again => '再练一次';
+
+  @override
+  String get marineLife_practice_done => '完成';
 
   @override
   String get speciesMap_title => '物种地图';
@@ -19026,8 +19773,8 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: '其中 $count 个在 Submersion 中保存了说明文字或收藏标记，这些信息将会丢失。',
-      one: '其中 1 个在 Submersion 中保存了说明文字或收藏标记，这些信息将会丢失。',
+      other: '其中 $count 个有仅保存在 Submersion 中的信息（说明文字、收藏、标签、物种、人物或装备），这些信息将会丢失。',
+      one: '其中 1 个有仅保存在 Submersion 中的信息（说明文字、收藏、标签、物种、人物或装备），这些信息将会丢失。',
     );
     return '$_temp0';
   }
@@ -19534,6 +20281,12 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get media_photoPicker_files_allOnSite => '全部放到潜点';
+
+  @override
+  String get media_photoPicker_files_allUnplaced => '全部不指定位置保留';
+
+  @override
   String get media_photoPicker_files_addToDiveTooltip => '添加到此潜水';
 
   @override
@@ -19650,6 +20403,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get media_perdixOverlay_labelTank => 'TANK';
+
+  @override
+  String get media_perdixOverlay_labelCylinders => '气瓶';
+
+  @override
+  String get media_perdixOverlay_cylinderLeft => '左';
+
+  @override
+  String get media_perdixOverlay_cylinderRight => '右';
+
+  @override
+  String get media_perdixOverlay_cylinderOxygen => 'O2';
+
+  @override
+  String get media_perdixOverlay_cylinderDiluent => 'DIL';
 
   @override
   String get media_perdixOverlay_labelTemp => '温度';
@@ -19800,6 +20568,93 @@ class AppLocalizationsZh extends AppLocalizations {
       'Submersion 转入后台时视频准备已停止。请重新分享以重新开始。';
 
   @override
+  String get media_overlayExport_action => '带叠加层导出';
+
+  @override
+  String get media_overlayExport_layers => '图层';
+
+  @override
+  String get media_overlayExport_layerFace => '潜水电脑';
+
+  @override
+  String get media_overlayExport_layerProfile => '潜水曲线';
+
+  @override
+  String get media_overlayExport_layerSpecies => '物种名称';
+
+  @override
+  String get media_overlayExport_size => '叠加层大小';
+
+  @override
+  String get media_overlayExport_sizeSmall => '小';
+
+  @override
+  String get media_overlayExport_sizeMedium => '中';
+
+  @override
+  String get media_overlayExport_sizeLarge => '大';
+
+  @override
+  String get media_overlayExport_resolution => '分辨率';
+
+  @override
+  String get media_overlayExport_resolutionOriginal => '原始';
+
+  @override
+  String get media_overlayExport_save => '保存';
+
+  @override
+  String get media_overlayExport_share => '分享';
+
+  @override
+  String get media_overlayExport_reasonNoDive => '未关联潜水';
+
+  @override
+  String get media_overlayExport_reasonNotPositioned => '未与潜水曲线匹配';
+
+  @override
+  String get media_overlayExport_reasonNoProfile => '无潜水曲线';
+
+  @override
+  String get media_overlayExport_reasonNotAnalysed => '未进行物种分析';
+
+  @override
+  String get media_overlayExport_reasonNoNames => '未识别出物种';
+
+  @override
+  String media_overlayExport_scanned(String done, String total) {
+    return '已扫描 $done / $total';
+  }
+
+  @override
+  String get media_overlayExport_noVideoHere => 'Linux 上不支持导出视频';
+
+  @override
+  String media_overlayExport_done(int exported, int skipped) {
+    return '已导出：$exported。已跳过：$skipped。';
+  }
+
+  @override
+  String get media_overlayExport_saved => '已保存';
+
+  @override
+  String get media_overlayExport_saveFailed => '无法保存导出内容。请重试。';
+
+  @override
+  String media_overlayExport_failed(int count) {
+    return '导出失败：$count';
+  }
+
+  @override
+  String get media_overlayExport_dragHint => '拖动潜水电脑或潜水曲线以移动它';
+
+  @override
+  String get media_overlayExport_previewPosition => '预览位置';
+
+  @override
+  String get media_overlayExport_nothing => '这里没有可导出的内容';
+
+  @override
   String get media_photoViewer_failedToWriteMetadata => '写入元数据失败';
 
   @override
@@ -19814,9 +20669,99 @@ class AppLocalizationsZh extends AppLocalizations {
   String get media_photoViewer_noPhotosAvailable => '无照片可用';
 
   @override
+  String get media_photoViewer_noPhotosOrVideosAvailable => '没有可用的照片或视频';
+
+  @override
   String media_photoViewer_pageIndicator(Object current, Object total) {
     return '$current / $total';
   }
+
+  @override
+  String get media_viewer_playOriginal => '播放原始视频';
+
+  @override
+  String get media_viewer_playMotion => '播放动态';
+
+  @override
+  String get media_viewer_motionUnplayable => '此设备无法播放这张照片的动态';
+
+  @override
+  String media_subscriptionBanner_message(
+    int count,
+    String name,
+    String error,
+  ) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '有 $count 个照片订阅无法更新，其中包括“$name”：$error',
+      one: '无法更新照片订阅“$name”：$error',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get media_subscriptionBanner_open => '打开';
+
+  @override
+  String media_pollInterval_minutes(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 分钟',
+      one: '1 分钟',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String media_pollInterval_hours(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 小时',
+      one: '1 小时',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String media_pollInterval_days(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 天',
+      one: '1 天',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get media_sharePassword_title => '共享密码';
+
+  @override
+  String get media_sharePassword_needed => '此 Synology Photos 共享需要密码。';
+
+  @override
+  String get media_sharePassword_rejected => '共享未接受该密码。请重新输入。';
+
+  @override
+  String get media_sharePassword_field => '密码';
+
+  @override
+  String get media_sharePassword_save => '保存并获取';
+
+  @override
+  String get media_sharePassword_keychainNote => '密码保存在此设备的钥匙串中，从不同步。';
+
+  @override
+  String get media_sharePassword_formSave => '保存密码并获取';
+
+  @override
+  String get media_pollInterval_checkEvery => '检查间隔';
+
+  @override
+  String get media_sharePassword_rejectedStatus => '共享未接受已保存的密码。';
 
   @override
   String get media_photoViewer_playPauseVideoLabel => '播放或暂停视频';
@@ -20054,7 +20999,100 @@ class AppLocalizationsZh extends AppLocalizations {
   String get media_import_review_chooseDive => '选择潜水';
 
   @override
+  String get media_import_review_keepUnplaced => '不指定位置保留';
+
+  @override
+  String get media_import_review_unplaced => '保留在媒体库中,不关联潜水或潜点';
+
+  @override
+  String get media_import_review_allOnSite => '其余放到潜点';
+
+  @override
+  String get media_import_review_allUnplaced => '其余不指定位置保留';
+
+  @override
   String get media_console_sources => '来源';
+
+  @override
+  String get media_console_identify => '识别物种';
+
+  @override
+  String get media_identify_notKeptBanner => '不在您的媒体库中。除非您保留,否则不会保存任何内容。';
+
+  @override
+  String get media_identify_keep => '保留';
+
+  @override
+  String get media_identify_kept => '已保留在您的媒体库中';
+
+  @override
+  String get media_identify_leaveTitle => '不保留就离开?';
+
+  @override
+  String get media_identify_leaveBody => '您在未保留的文件上选择的物种将会丢失。';
+
+  @override
+  String get media_identify_leave => '离开';
+
+  @override
+  String get media_identify_keepTitle => '保留在您的媒体库中';
+
+  @override
+  String get media_identify_keepOnDive => '放到一次潜水';
+
+  @override
+  String get media_identify_keepOnSite => '放到一个潜点';
+
+  @override
+  String get media_identify_keepUnplaced => '不指定位置保留';
+
+  @override
+  String get media_identify_keepThis => '此文件';
+
+  @override
+  String get media_identify_keepAll => '所有尚未保留的文件';
+
+  @override
+  String get media_identify_cameraTitle => '识别';
+
+  @override
+  String get media_identify_photo => '照片';
+
+  @override
+  String get media_identify_video => '视频';
+
+  @override
+  String get media_identify_namesOn => '名称';
+
+  @override
+  String get media_identify_noLocation => '仅为建议,不限地区:不使用您的位置。';
+
+  @override
+  String get media_identify_namesPaused => '名称已暂停:设备内存不足。';
+
+  @override
+  String get media_identify_cameraDenied =>
+      'Submersion 无法使用相机。请在设置中允许访问相机,或改为选择文件。';
+
+  @override
+  String get media_identify_pickFiles => '选择文件';
+
+  @override
+  String get media_identify_takePhoto => '拍照';
+
+  @override
+  String get media_identify_record => '录制';
+
+  @override
+  String get media_identify_stop => '停止';
+
+  @override
+  String get media_identify_captures => '已拍摄的照片和片段';
+
+  @override
+  String media_identify_keepFailed(String name) {
+    return '无法保留 $name';
+  }
 
   @override
   String get media_sources_browseHeader => '按来源浏览';
@@ -20501,6 +21539,45 @@ class AppLocalizationsZh extends AppLocalizations {
   String get media_viewer_movedWhileEditing => '自解锁后已移至另一次潜水。请取消，然后重新解锁。';
 
   @override
+  String get media_viewer_unlinkFromDive => '取消与潜水的关联';
+
+  @override
+  String get media_viewer_unlinkFromSite => '取消与潜点的关联';
+
+  @override
+  String get media_viewer_unlinkFromGear => '取消与装备的关联';
+
+  @override
+  String get media_viewer_unlink => '取消关联';
+
+  @override
+  String get media_viewer_unlinkHeldDive => '保存时将取消与此潜水的关联';
+
+  @override
+  String get media_viewer_unlinkHeldSite => '保存时将取消与此潜点的关联';
+
+  @override
+  String get media_viewer_unlinkHeldGear => '保存时将取消与此装备的关联';
+
+  @override
+  String get media_viewer_unlinkHeldLibrary => '保存时将从您的媒体库中移除';
+
+  @override
+  String get media_viewer_unlinkUndo => '撤消';
+
+  @override
+  String get media_viewer_unlinkConfirmDiveBody =>
+      '从您的媒体库中移除此项目，包括其云端副本和缩略图，除非潜点或装备仍在使用它。您的原始文件不受影响。';
+
+  @override
+  String get media_viewer_unlinkConfirmSiteBody =>
+      '从您的媒体库中移除此项目，包括其云端副本和缩略图，除非潜水或装备仍在使用它。您的原始文件不受影响。';
+
+  @override
+  String get media_viewer_unlinkConfirmGearBody =>
+      '从您的媒体库中移除此项目，包括其云端副本和缩略图，除非潜水或潜点仍在使用它。您的原始文件不受影响。';
+
+  @override
   String get media_viewer_locatedFileChanged => '找到的文件此后已更改或移动。请重新查找，或取消。';
 
   @override
@@ -20609,6 +21686,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get plannerCanvas_ccr_switchDepth => '设定点切换深度';
+
+  @override
+  String get plannerCanvas_ccr_switchDepthOffNote => '不按深度切换：全程使用低设定点';
 
   @override
   String get plannerCanvas_pscr_ratio => 'pSCR 比率';
@@ -21221,12 +22301,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get plannerCanvas_chartMode_bailout => 'Bailout';
 
   @override
-  String get plannerCanvas_chartMode_ccr => 'CCR';
-
-  @override
-  String get plannerCanvas_chartMode_scr => 'SCR';
-
-  @override
   String plannerCanvas_scrub_tts(String minutes) {
     return 'TTS $minutes′';
   }
@@ -21347,6 +22421,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get planning_card_weightCalculator_title => '配重计算器';
 
   @override
+  String get planning_card_trimCalculator_title => '纵倾计算器';
+
+  @override
+  String get planning_card_trimCalculator_subtitle => '配重和装备如何影响您的平衡';
+
+  @override
   String get planning_info_disclaimer => '这些工具仅供计划参考。请务必验证计算结果并遵循您的潜水训练。';
 
   @override
@@ -21365,6 +22445,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_conflict_field_defaultShowBuoyancy => '剖面显示浮力';
+
+  @override
+  String get settings_conflict_field_defaultShowTrim => '剖面显示纵倾';
 
   @override
   String get settings_conflict_field_defaultShowAveloBuoyancy =>
@@ -21864,16 +22947,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveLog_detail_coordinatesCopied => '坐标已复制到剪贴板';
 
   @override
-  String get diveDetailSection_weights_name => '重量';
+  String get diveDetailSection_weights_name => '配重与浮力';
 
   @override
-  String get diveDetailSection_weights_description => '配重明细、总重量';
+  String get diveDetailSection_weights_description =>
+      '携带的配重、整个潜水过程的浮力、下次的配重和可抛弃配重';
 
   @override
   String get diveDetailSection_buoyancy_name => '浮力';
-
-  @override
-  String get diveDetailSection_buoyancy_description => '整个潜水过程的浮力、下次的配重和可抛弃配重';
 
   @override
   String buoyancy_verdictBuoyant(String depth, String amount) {
@@ -21914,6 +22995,413 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get buoyancy_minDitchable => '最小可抛弃配重';
+
+  @override
+  String get trim_card_caption => '用于安全停留时的检查，按当时剩余的气体计算。倾斜表示受力，而非角度。';
+
+  @override
+  String get trim_card_openCalculator => '检查纵倾';
+
+  @override
+  String get trim_calculator_changeDive => '更换潜水';
+
+  @override
+  String get trim_calculator_pickDive => '选择一次潜水';
+
+  @override
+  String get trim_calculator_searchDives => '搜索潜水';
+
+  @override
+  String trim_calculator_noMatches(String query) {
+    return '没有与“$query”匹配的潜水';
+  }
+
+  @override
+  String get trim_calculator_noDives => '记录一次潜水即可检查其纵倾。计算器会打开您最近的潜水。';
+
+  @override
+  String get trim_calculator_cannotModel => '此次潜水没有气瓶或潜水服，因此无法计算纵倾。请选择另一次潜水。';
+
+  @override
+  String get trim_calculator_diveMissing => '该潜水已不在您的日志中。请选择另一次潜水。';
+
+  @override
+  String get trim_tryout_hint => '拖动标签以移动它。轻点标签以切换左右。此处的更改不会保存。';
+
+  @override
+  String get trim_tryout_arms => '手臂';
+
+  @override
+  String get trim_tryout_armsSides => '贴于身侧';
+
+  @override
+  String get trim_tryout_armsAhead => '向前伸展';
+
+  @override
+  String get trim_tryout_knees => '膝盖';
+
+  @override
+  String get trim_tryout_kneesStraight => '伸直';
+
+  @override
+  String get trim_tryout_tankHeight => '气瓶高度';
+
+  @override
+  String get trim_tryout_tankAsLogged => '按记录';
+
+  @override
+  String trim_tryout_tankShiftUp(String distance) {
+    return '上移 $distance';
+  }
+
+  @override
+  String trim_tryout_tankShiftDown(String distance) {
+    return '下移 $distance';
+  }
+
+  @override
+  String get trim_tryout_time => '时间';
+
+  @override
+  String get trim_tryout_addTestItem => '添加测试物品';
+
+  @override
+  String get trim_tryout_testName => '名称';
+
+  @override
+  String get trim_tryout_nameRequired => '请输入名称';
+
+  @override
+  String get trim_tryout_reset => '重置';
+
+  @override
+  String trim_tryout_testWeight(String unit) {
+    return '重量（$unit）';
+  }
+
+  @override
+  String trim_tryout_weightRange(String min, String max) {
+    return '请输入 $min 至 $max 之间的重量';
+  }
+
+  @override
+  String trim_tryout_timeLabel(String time, String depth) {
+    return '$time，$depth';
+  }
+
+  @override
+  String trim_tryout_moments(String pitch, String roll) {
+    return '俯仰 $pitch，侧倾 $roll';
+  }
+
+  @override
+  String get trim_fixes_title => '如何调平';
+
+  @override
+  String trim_fix_lessLead(String weight) {
+    return '减少 $weight 配重';
+  }
+
+  @override
+  String trim_fix_tankUp(String distance) {
+    return '将气瓶在绑带中上移 $distance';
+  }
+
+  @override
+  String trim_fix_tankDown(String distance) {
+    return '将气瓶在绑带中下移 $distance';
+  }
+
+  @override
+  String get trim_fix_lighterFins => '更轻的脚蹼，在水中接近中性';
+
+  @override
+  String trim_fix_heavierFins(String weight) {
+    return '更重的脚蹼，每副约 $weight';
+  }
+
+  @override
+  String trim_fix_moveLead(String weight, String from, String to) {
+    return '将 $weight 配重从$from移到$to';
+  }
+
+  @override
+  String trim_fix_moveLeftToRight(String weight) {
+    return '将 $weight 配重从左侧移到右侧';
+  }
+
+  @override
+  String trim_fix_moveRightToLeft(String weight) {
+    return '将 $weight 配重从右侧移到左侧';
+  }
+
+  @override
+  String trim_fix_then(String verdict) {
+    return '之后：$verdict';
+  }
+
+  @override
+  String get trim_verdict_level => '水平';
+
+  @override
+  String get trim_verdict_slightlyFeetHeavy => '略微脚重';
+
+  @override
+  String get trim_verdict_feetHeavy => '脚重';
+
+  @override
+  String get trim_verdict_slightlyHeadHeavy => '略微头重';
+
+  @override
+  String get trim_verdict_headHeavy => '头重';
+
+  @override
+  String get trim_roll_slightlyLeft => '略向左侧倾';
+
+  @override
+  String get trim_roll_left => '向左侧倾';
+
+  @override
+  String get trim_roll_slightlyRight => '略向右侧倾';
+
+  @override
+  String get trim_roll_right => '向右侧倾';
+
+  @override
+  String get trim_rollReading_level => '无侧倾';
+
+  @override
+  String get trim_rollReading_slightlyLeft => '略向左倾';
+
+  @override
+  String get trim_rollReading_left => '向左倾';
+
+  @override
+  String get trim_rollReading_slightlyRight => '略向右倾';
+
+  @override
+  String get trim_rollReading_right => '向右倾';
+
+  @override
+  String trim_behind_semantics(String reading) {
+    return '从后方看：$reading';
+  }
+
+  @override
+  String get trim_gauge_pitch => '俯仰';
+
+  @override
+  String get trim_gauge_roll => '侧倾';
+
+  @override
+  String get trim_gauge_headHeavy => '头重';
+
+  @override
+  String get trim_gauge_feetHeavy => '脚重';
+
+  @override
+  String get trim_gauge_left => '左';
+
+  @override
+  String get trim_gauge_right => '右';
+
+  @override
+  String get trim_behind_title => '从后方看';
+
+  @override
+  String get trim_behind_hint => '把配重拖到另一侧即可换边。';
+
+  @override
+  String get trim_gear_title => '此配置中的装备';
+
+  @override
+  String get trim_gear_removeTest => '移除此物品';
+
+  @override
+  String get trim_lead_title => '你的配重';
+
+  @override
+  String trim_lead_total(String weight) {
+    return '共 $weight';
+  }
+
+  @override
+  String trim_lead_need(String weight) {
+    return '你大约需要 $weight。';
+  }
+
+  @override
+  String get trim_lead_weight => '重量';
+
+  @override
+  String get trim_lead_carriedIn => '携带位置';
+
+  @override
+  String get trim_lead_side => '侧';
+
+  @override
+  String get trim_lead_splitEvenly => '平均分配';
+
+  @override
+  String get trim_lead_add => '添加配重';
+
+  @override
+  String get trim_lead_remove => '移除此配重';
+
+  @override
+  String get trim_start_gear => '从你的装备';
+
+  @override
+  String get trim_start_dive => '从一次潜水';
+
+  @override
+  String get trim_rig_title => '你的配置';
+
+  @override
+  String trim_rig_checkedAt(String pressure) {
+    return '在安全停留时检查，气瓶 $pressure。';
+  }
+
+  @override
+  String get trim_rig_needCylinder => '添加一个气瓶即可查看你的纵横平衡。';
+
+  @override
+  String get trim_section_diver => '你的潜水员';
+
+  @override
+  String get trim_section_trim => '纵横平衡';
+
+  @override
+  String trim_weights_sinks(String weight) {
+    return '下沉 $weight';
+  }
+
+  @override
+  String trim_weights_floats(String weight) {
+    return '上浮 $weight';
+  }
+
+  @override
+  String trim_tryout_armsForward(String percent) {
+    return '向前 $percent%';
+  }
+
+  @override
+  String trim_tryout_kneesValue(String degrees) {
+    return '弯曲 $degrees°';
+  }
+
+  @override
+  String get trim_chip_left => '左';
+
+  @override
+  String get trim_chip_right => '右';
+
+  @override
+  String get trim_testItem => '测试物品';
+
+  @override
+  String get trim_spot_head => '头部';
+
+  @override
+  String get trim_spot_mouth => '口部';
+
+  @override
+  String get trim_spot_chest => '胸部';
+
+  @override
+  String get trim_spot_chestClip => '胸部D环';
+
+  @override
+  String get trim_spot_upperBack => '上背部';
+
+  @override
+  String get trim_spot_backTank => '背部';
+
+  @override
+  String get trim_spot_wing => '背飞';
+
+  @override
+  String get trim_spot_trimPockets => '配平袋';
+
+  @override
+  String get trim_spot_backplate => '背板';
+
+  @override
+  String get trim_spot_buttDRing => '臀部D环';
+
+  @override
+  String get trim_spot_waist => '腰部';
+
+  @override
+  String get trim_spot_hipPockets => '臀部袋';
+
+  @override
+  String get trim_spot_sidemount => '侧挂';
+
+  @override
+  String get trim_spot_stageClip => '备用瓶挂扣';
+
+  @override
+  String get trim_spot_console => '仪表台';
+
+  @override
+  String get trim_spot_thigh => '大腿';
+
+  @override
+  String get trim_spot_calf => '小腿';
+
+  @override
+  String get trim_spot_ankles => '脚踝';
+
+  @override
+  String get trim_spot_feet => '脚';
+
+  @override
+  String get trim_spot_fins => '脚蹼';
+
+  @override
+  String get trim_spot_hand => '手';
+
+  @override
+  String get trim_spot_wrist => '手腕';
+
+  @override
+  String get trim_spot_cameraArm => '相机臂';
+
+  @override
+  String get trim_spot_floatPoint => '分布于全身';
+
+  @override
+  String get trim_spot_noSpot => '无固定位置';
+
+  @override
+  String trim_figure_summaryNoLead(String verdict) {
+    return '纵倾图：$verdict。';
+  }
+
+  @override
+  String diveLog_detail_weight_withSide(String name, String side) {
+    return '$name（$side）';
+  }
+
+  @override
+  String trim_verdictLine(String pitch, String roll) {
+    return '$pitch，$roll';
+  }
+
+  @override
+  String trim_figure_summary(String verdict, String lead) {
+    return '纵倾图：$verdict。配重：$lead。';
+  }
+
+  @override
+  String trim_chip_weight(String name, String weight) {
+    return '$name $weight';
+  }
+
+  @override
+  String get trim_chip_note => '位置未知';
 
   @override
   String get buoyancy_ditchWarning => '超过可抛弃的量';
@@ -22213,7 +23701,104 @@ class AppLocalizationsZh extends AppLocalizations {
   String get siteDetailSection_access_description => '入水与出水、停车、系泊、到达说明';
 
   @override
+  String get siteDetailSection_contact_description => '地址、电话、电子邮件和网站';
+
+  @override
+  String get siteDetailSection_openingHours_description => '按季节的营业日和营业时间';
+
+  @override
   String get siteDetailSection_notes_description => '你对潜水点的备注';
+
+  @override
+  String get equipmentDetailSection_manufacturer_description =>
+      '目录中的产品、说明书和支持页面';
+
+  @override
+  String get equipmentDetailSection_firmware_description => '装备运行的固件及更新版本';
+
+  @override
+  String get equipmentDetailSection_divePhotos_description => '拍到该装备的潜水照片和视频';
+
+  @override
+  String get equipmentDetailSection_sharingHistory_name => '使用与共享';
+
+  @override
+  String get settings_equipmentDetailSections_title => '装备详情分区';
+
+  @override
+  String get settings_appearance_header_equipmentDetails => '装备详情';
+
+  @override
+  String get settings_conflict_field_equipmentDetailSections => '装备详情分区';
+
+  @override
+  String get equipmentDetailSection_transmitter_name => '发射器';
+
+  @override
+  String get equipmentDetailSection_passport_name => '护照';
+
+  @override
+  String get equipmentDetailSection_condition_name => '状况';
+
+  @override
+  String get equipmentDetailSection_diveComputer_description => '下载潜水并管理电脑的连接';
+
+  @override
+  String get equipmentDetailSection_details_description => '品牌、型号、序列号、购买信息和尺寸';
+
+  @override
+  String get equipmentDetailSection_transmitter_description => '序列号、频道及其对应的气瓶';
+
+  @override
+  String get equipmentDetailSection_location_description => '装备的存放位置及最近的移动';
+
+  @override
+  String get equipmentDetailSection_passport_description => '气瓶的充气和检验，或装备标签';
+
+  @override
+  String get equipmentDetailSection_twinSet_description => '与此气瓶配对的气瓶';
+
+  @override
+  String get equipmentDetailSection_serviceClocks_description => '下次保养的到期时间';
+
+  @override
+  String get equipmentDetailSection_exposure_description => '装备在你的潜水中经历了什么';
+
+  @override
+  String get equipmentDetailSection_condition_description => '状况发现与趋势';
+
+  @override
+  String get equipmentDetailSection_childItems_description => '装在装备中的电池芯和电池';
+
+  @override
+  String get equipmentDetailSection_photos_description => '装备的参考照片';
+
+  @override
+  String get equipmentDetailSection_observations_description =>
+      '附带状况备注和照片的检查记录';
+
+  @override
+  String get equipmentDetailSection_components_description => '组成该装备的部件';
+
+  @override
+  String get equipmentDetailSection_unitConfigurations_description =>
+      '循环呼吸器的已保存配置';
+
+  @override
+  String get equipmentDetailSection_linkedFiles_description => '在文档功能之前链接的文件';
+
+  @override
+  String get equipmentDetailSection_sharingHistory_description =>
+      '谁使用过该装备，以及每次共享';
+
+  @override
+  String get equipmentDetailSection_serviceHistory_description => '以往的保养和维修';
+
+  @override
+  String get equipmentDetailSection_notes_description => '你对该装备的备注';
+
+  @override
+  String get equipmentDetailSection_documents_description => '说明书、发票和证书';
 
   @override
   String get settings_siteDetailSections_title => '潜水点详情区块';
@@ -22308,6 +23893,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_appearance_metric_computerRmv => 'RMV（电脑）';
 
   @override
+  String get settings_appearance_metric_trim => '纵倾';
+
+  @override
   String get settings_appearance_metric_events => '事件';
 
   @override
@@ -22380,8 +23968,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_appearance_metricsFollowViewport => '缩放时保持叠加层在视图内';
 
   @override
-  String get settings_appearance_metricsFollowViewport_subtitle =>
-      '将 NDL、ppO2 等叠加层适配到可见区域，而不是随深度轴一起放大';
+  String get settings_appearance_profileZoom => '缩放';
+
+  @override
+  String get settings_appearance_zoomTimeOnly_conflict => '剖面缩放：仅时间';
 
   @override
   String get settings_appearance_rightYAxisMetric => '右Y轴指标';
@@ -22577,6 +24167,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get navShortcut_short_weighting => '配重';
+
+  @override
+  String get navShortcut_short_trim => '纵倾';
 
   @override
   String get navShortcut_short_surfaceInterval => '水面间隔';
@@ -22923,6 +24516,16 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get sharedLibrary_backups_restoreDone => '资料库已恢复';
+
+  @override
+  String sharedLibrary_backups_restoreDocumentsMissing(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '资料库已恢复。$count 个共享文档无法恢复：其页面已不在存储中。',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get sharedLibrary_backups_oldKey => '此备份使用之前的口令加密。请输入那个口令或当时的恢复码。';
@@ -23582,6 +25185,19 @@ class AppLocalizationsZh extends AppLocalizations {
       '此设备的应用商店更新达到该版本后，这些更改将自动应用。该更新可能仍在审核中；如果该设备运行的是 Beta 版（TestFlight 或 Google Play 测试），也可能尚未发布：请在此设备上加入同一 Beta，或等待下一个版本。';
 
   @override
+  String settings_cloudSync_peerRequiresUpdate_stableWebAction(String address) {
+    return '此网站运行至少同样新的版本后，这些更改就会到达。如果该设备使用 Beta 版，请打开位于 $address 的 Beta 版网页应用，或等待下一个稳定版。';
+  }
+
+  @override
+  String get settings_cloudSync_peerRequiresUpdate_betaWebAction =>
+      '重新加载此页面即可接收这些更改。';
+
+  @override
+  String get settings_cloudSync_peerRequiresUpdate_selfHostedWebAction =>
+      '此网站更新到至少同样新的版本后，这些更改就会到达。';
+
+  @override
   String settings_cloudSync_provider_connectedTo(Object providerName) {
     return '已连接到 $providerName';
   }
@@ -24108,6 +25724,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_conflict_field_ccrSetpointLow => 'CCR 低设定点';
+
+  @override
+  String get settings_conflict_field_ccrSetpointSwitchDepth => '设定点切换深度';
 
   @override
   String get settings_conflict_field_channelIndex => '通道';
@@ -25145,6 +26764,24 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_conflict_field_mediaIdentifications_decisionHlc => '决定时钟';
 
   @override
+  String get settings_conflict_field_speciesCovers_identificationId => '封面裁剪';
+
+  @override
+  String get settings_conflict_field_speciesPractice_box => '练习盒';
+
+  @override
+  String get settings_conflict_field_speciesPractice_dueAt => '练习到期';
+
+  @override
+  String get settings_conflict_field_speciesPractice_rightCount => '答对次数';
+
+  @override
+  String get settings_conflict_field_speciesPractice_wrongCount => '答错次数';
+
+  @override
+  String get settings_conflict_field_speciesPractice_lastPractisedAt => '上次练习';
+
+  @override
   String get settings_conflict_field_mediaIdentificationCrops_jpeg => '裁剪图';
 
   @override
@@ -25215,6 +26852,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_conflict_field_parkingInfo => '停车';
+
+  @override
+  String get settings_conflict_field_address => '地址';
+
+  @override
+  String get settings_conflict_field_openingHours => '营业时间';
 
   @override
   String get settings_conflict_field_passportId => '气瓶护照';
@@ -25557,6 +27200,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_conflict_field_setpointSwitchDepth => '设定点切换深度';
 
   @override
+  String get settings_conflict_field_setpointSwitchOff => '设定点切换已关闭';
+
+  @override
   String get settings_conflict_field_settings_key => '设置项';
 
   @override
@@ -25649,7 +27295,16 @@ class AppLocalizationsZh extends AppLocalizations {
       '潜水点卡片背景地图';
 
   @override
-  String get settings_conflict_field_showCountryFlags => '国家/地区旗帜';
+  String get settings_conflict_field_showCountryFlags => '国家/地区旗帜（潜水点）';
+
+  @override
+  String get settings_conflict_field_showDiveCountryFlags => '国家/地区旗帜（潜水）';
+
+  @override
+  String get settings_conflict_field_showBuddyCountryFlags => '国家/地区旗帜（潜伴）';
+
+  @override
+  String get settings_conflict_field_showTripCountryFlags => '国家/地区旗帜（旅行）';
 
   @override
   String get settings_conflict_field_countryCode => '国家/地区代码';
@@ -25949,6 +27604,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_conflict_field_uploadFactsHlc => '上传记录';
 
   @override
+  String get settings_conflict_field_bagHlc => '装备包记录';
+
+  @override
   String get settings_conflict_field_url => '地址';
 
   @override
@@ -26013,6 +27671,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_conflict_field_volumeL => '容积';
+
+  @override
+  String get settings_conflict_field_ratedCapacityCuft => '额定容量';
 
   @override
   String get settings_conflict_field_volumeLiters => '容积';
@@ -26741,6 +28402,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_conflict_ref_transmitter => '发射器';
 
   @override
+  String get settings_conflict_ref_packedIn => '装在';
+
+  @override
   String get settings_conflict_ref_trip => '行程';
 
   @override
@@ -26820,6 +28484,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get enum_requirementKind_dive => '潜水';
+
+  @override
+  String get enum_requirementKind_ccrHours => 'CCR 时长';
+
+  @override
+  String get enum_requirementKind_diveQuery => '符合条件的潜水';
 
   @override
   String get enum_preDiveSessionStatus_aborted => '已中止';
@@ -27422,7 +29092,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String settings_speciesId_levelSurerAccuracy(int percent) {
-    return '名称最少。约 $percent% 正确';
+    return '名称最少。照片上约 $percent% 正确';
   }
 
   @override
@@ -27430,17 +29100,29 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String settings_speciesId_levelBalancedAccuracy(int percent) {
-    return '名称更多。约 $percent% 正确';
+    return '名称更多。照片上约 $percent% 正确';
   }
 
   @override
   String settings_speciesId_levelEagerAccuracy(int percent) {
-    return '名称最多。约 $percent% 正确';
+    return '名称最多。照片上约 $percent% 正确';
   }
 
   @override
   String settings_speciesId_levelFallback(String chosen, String inForce) {
     return '此版本的模型没有“$chosen”级别，因此应用会使用“$inForce”，直到更新加入“$chosen”。选择“$inForce”即可继续使用“$inForce”。';
+  }
+
+  @override
+  String get settings_speciesId_boxLimit => '每张照片或每帧的动物数';
+
+  @override
+  String get settings_speciesId_boxLimitDescription =>
+      '在一张照片或一帧视频中找到的动物数量上限。上限越高，在拥挤的画面中能找到越多，但耗时更长。已分析过的照片和视频会保留已找到的结果，直到你选择“重新分析”。';
+
+  @override
+  String settings_speciesId_boxLimitDefault(int count) {
+    return '模型默认值（$count）';
   }
 
   @override
@@ -27617,6 +29299,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dataHealth_media_transfersPaused => '照片传输已暂停';
 
   @override
+  String dataHealth_media_subscriptionPassword(String name) {
+    return '照片订阅 $name 需要密码';
+  }
+
+  @override
+  String dataHealth_media_subscriptionFailing(String name) {
+    return '照片订阅 $name 无法更新';
+  }
+
+  @override
   String dataHealth_facts_dives(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -27755,12 +29447,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_decompression_ccrPpO2LimitsTitle => '氧分压上限 CCR';
 
   @override
-  String settings_decompression_ccrPpO2LimitsSubtitle(
+  String settings_decompression_ccrPpO2LimitsSubtitleWithSwitch(
     String low,
     String high,
     String dil,
+    String depth,
   ) {
-    return '低设定点 $low · 高设定点 $high · 稀释气 MOD $dil bar';
+    return '低设定点 $low · 高设定点 $high · 稀释气 MOD $dil bar · 切换深度 $depth';
   }
 
   @override
@@ -27786,6 +29479,13 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get settings_decompression_ccrDialog_diluentModHint =>
       '冲洗时稀释气可达到的 ppO2；决定其 MOD';
+
+  @override
+  String get settings_decompression_ccrDialog_switchDepth => '设定点切换深度';
+
+  @override
+  String get settings_decompression_ccrDialog_switchDepthHint =>
+      '更深处用高设定点，较浅处用低设定点';
 
   @override
   String get settings_decompression_ppO2Dialog_info =>
@@ -28411,6 +30111,20 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get settings_notifications_draftReminder_subtitle =>
       '潜水草稿出水三天后，如果仍在等待下载';
+
+  @override
+  String get settings_notifications_firmwareChecks => '检查固件更新';
+
+  @override
+  String get settings_notifications_firmwareChecks_subtitle =>
+      '每天读取一次公开的固件列表。不会发送任何关于您的信息。';
+
+  @override
+  String get settings_notifications_firmwareNotices => '固件更新通知';
+
+  @override
+  String get settings_notifications_firmwareNotices_subtitle =>
+      '每件装备的每个新版本通知一次';
 
   @override
   String get settings_notifications_enableServiceReminders => '启用维护提醒';
@@ -29428,12 +31142,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_units_gasConsumption => '气体消耗';
 
   @override
-  String get settings_units_defaultCurrency => '默认货币';
-
-  @override
-  String get settings_units_dialog_defaultCurrency => '默认货币';
-
-  @override
   String get settings_units_temperature => '温度';
 
   @override
@@ -29547,6 +31255,22 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_updates_joinBetaSubtitle => '通过 Beta 计划抢先体验新功能';
+
+  @override
+  String get settings_updates_tryBetaWeb => '试用 Beta 版网页应用';
+
+  @override
+  String settings_updates_tryBetaWebSubtitle(String address) {
+    return '在 $address 抢先体验新功能。它有独立的资料库；同步后即可在那里看到您的潜水记录。';
+  }
+
+  @override
+  String get settings_updates_useStableWeb => '使用稳定版网页应用';
+
+  @override
+  String settings_updates_useStableWebSubtitle(String address) {
+    return '位于 $address。它有独立的资料库，与此处分开。';
+  }
 
   @override
   String get settings_updates_lastChecked => '上次检查';
@@ -33988,6 +35712,41 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get trips_bags_choose => '选择装备包';
+
+  @override
+  String get trips_bags_none => '未分配';
+
+  @override
+  String get trips_bags_move => '移到装备包';
+
+  @override
+  String get trips_bags_section => '装备包';
+
+  @override
+  String trips_bags_total(String weight) {
+    return '总重量：$weight';
+  }
+
+  @override
+  String trips_bags_subtotal(String weight) {
+    return '已知重量小计：$weight';
+  }
+
+  @override
+  String trips_bags_missing(String items) {
+    return '重量缺失：$items';
+  }
+
+  @override
+  String trips_bags_missingMore(String names, int count) {
+    return '$names +$count';
+  }
+
+  @override
+  String get trips_bags_missingSeparator => '、';
+
+  @override
   String get trips_gear_add_action => '添加';
 
   @override
@@ -36902,6 +38661,19 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get tankPresets_duplicatePreset => '复制';
+
+  @override
+  String tankPresets_duplicateName(String name) {
+    return '$name（副本）';
+  }
+
+  @override
+  String tankPresets_duplicateNameNumbered(String name, int number) {
+    return '$name（副本 $number）';
+  }
+
+  @override
   String get tankPresets_editPreset => '编辑预设';
 
   @override
@@ -37438,7 +39210,20 @@ class AppLocalizationsZh extends AppLocalizations {
   String get settings_appearance_countryFlags_title => '国家/地区旗帜';
 
   @override
-  String get settings_appearance_countryFlags_subtitle => '在潜点位置和旅行旁显示小旗帜';
+  String get settings_appearance_countryFlags_subtitle_sites =>
+      '在每个潜水点的位置旁显示小旗帜';
+
+  @override
+  String get settings_appearance_countryFlags_subtitle_dives =>
+      '在每次潜水的潜水点位置旁显示小旗帜';
+
+  @override
+  String get settings_appearance_countryFlags_subtitle_buddies =>
+      '在每位潜伴的照片上显示小旗帜';
+
+  @override
+  String get settings_appearance_countryFlags_subtitle_trips =>
+      '显示每次旅行所到国家/地区的旗帜';
 
   @override
   String get settings_appearance_mapStyle => '地图样式';
@@ -39699,10 +41484,46 @@ class AppLocalizationsZh extends AppLocalizations {
   String get attrHelper_sku => '见收据或标签，并非序列编号';
 
   @override
-  String get attrLabel_retailer => '零售商';
+  String get settings_conflict_ref_soldBy => '卖家';
+
+  @override
+  String get equipment_seller_kindBuddy => '潜伴';
+
+  @override
+  String get equipment_seller_kindDiveCenter => '潜店';
+
+  @override
+  String equipment_seller_keepTyped(String name) {
+    return '保留输入的“$name”';
+  }
+
+  @override
+  String get equipment_seller_clear => '清除卖家';
+
+  @override
+  String equipment_boughtFrom_title(String name) {
+    return '从$name购买';
+  }
+
+  @override
+  String get equipment_boughtHere_title => '在此购买';
+
+  @override
+  String equipment_boughtFrom_showAll(int count) {
+    return '显示全部（$count）';
+  }
+
+  @override
+  String get attrLabel_retailer => '卖家';
 
   @override
   String get attrLabel_product_url => '网页链接';
+
+  @override
+  String get attrLabel_firmware_version => '固件版本';
+
+  @override
+  String get attrLabel_firmware_page_url => '固件页面';
 
   @override
   String get attrLabel_color => '颜色';
@@ -40597,17 +42418,17 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String diveLog_detail_sacSegments_peak(String rate, String range) {
-    return '峰值 $rate（$range）';
-  }
-
-  @override
   String diveLog_detail_sacSegments_average(String rate) {
     return '平均 $rate';
   }
 
   @override
   String get diveLog_detail_sacSegments_summaryAverage => '平均';
+
+  @override
+  String diveLog_detail_sacSegments_averageMark(String rate) {
+    return '平均 $rate';
+  }
 
   @override
   String get diveLog_detail_sacSegments_summaryPeak => '峰值';
@@ -40816,6 +42637,176 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get emergencyCard_noDiverData => '无潜水员资料。请在潜水员资料设置中添加紧急联系人、医疗和保险信息。';
+
+  @override
+  String get emergencyTag_title => '紧急标签';
+
+  @override
+  String get emergencyTag_intro =>
+      '将你的紧急信息写入 NFC 标签或打印成卡片，放在你的装备上。救助你的人可以用自己的手机读取，无需 Submersion。';
+
+  @override
+  String get emergencyTag_warning => '任何人轻触该标签，都能随时读取其中的全部内容，直到你重写或移除它。';
+
+  @override
+  String get emergencyTag_tap_title => '有人轻触标签时';
+
+  @override
+  String get emergencyTag_tap_link => '打开网页';
+
+  @override
+  String get emergencyTag_tap_linkHint => '在任何有信号的手机上显示你的信息。';
+
+  @override
+  String get emergencyTag_tap_call => '拨打号码';
+
+  @override
+  String get emergencyTag_tap_callHint => '任何手机都会提示拨打，即使没有信号。';
+
+  @override
+  String get emergencyTag_tap_textNote => '标签还以纯文本形式保存你的信息，NFC 读取应用无需信号即可显示。';
+
+  @override
+  String get emergencyTag_includeText => '同时以纯文本写入信息';
+
+  @override
+  String get emergencyTag_includeText_hint => 'NFC 读取应用无需信号即可显示。关闭后链接可容纳更多信息。';
+
+  @override
+  String get emergencyTag_callTarget => '要拨打的号码';
+
+  @override
+  String get emergencyTag_callTarget_contact1 => '紧急联系人 1';
+
+  @override
+  String get emergencyTag_callTarget_contact2 => '紧急联系人 2';
+
+  @override
+  String get emergencyTag_callTarget_insurer => '保险公司 24 小时专线';
+
+  @override
+  String get emergencyTag_noCallNumber =>
+      '要使用此功能，请为紧急联系人添加电话号码，或添加保险公司的 24 小时专线。';
+
+  @override
+  String get emergencyTag_include_title => '包含内容';
+
+  @override
+  String get emergencyTag_include_nameAlways => '始终包含你的姓名。';
+
+  @override
+  String get emergencyTag_field_birthYear => '出生年份';
+
+  @override
+  String get emergencyTag_field_allergies => '过敏';
+
+  @override
+  String get emergencyTag_field_medications => '药物';
+
+  @override
+  String get emergencyTag_field_bloodType => '血型';
+
+  @override
+  String get emergencyTag_field_medicalNotes => '医疗备注';
+
+  @override
+  String get emergencyTag_field_contact1 => '紧急联系人 1';
+
+  @override
+  String get emergencyTag_field_contact2 => '紧急联系人 2';
+
+  @override
+  String get emergencyTag_field_insurance => '保险';
+
+  @override
+  String get emergencyTag_field_policy => '保单号';
+
+  @override
+  String get emergencyTag_notRecorded => '未记录';
+
+  @override
+  String get emergencyTag_preview_title => '预览';
+
+  @override
+  String emergencyTag_size(int bytes) {
+    final intl.NumberFormat bytesNumberFormat =
+        intl.NumberFormat.decimalPattern(localeName);
+    final String bytesString = bytesNumberFormat.format(bytes);
+
+    return '标签上约 $bytesString 字节。';
+  }
+
+  @override
+  String emergencyTag_size_fits(String tag) {
+    return '适用于 $tag 或更大的标签。';
+  }
+
+  @override
+  String get emergencyTag_size_tooBig => '超出常见标签的容量。部分信息将被省略以适应容量。';
+
+  @override
+  String get emergencyTag_write => '写入 NFC 标签';
+
+  @override
+  String get emergencyTag_print => '打印卡片';
+
+  @override
+  String get emergencyTag_saveFailed => '无法保存紧急标签设置，请重试。';
+
+  @override
+  String get emergencyTag_open => '紧急标签';
+
+  @override
+  String get emergencyTag_text_header => '紧急信息';
+
+  @override
+  String get emergencyTag_text_name => '姓名';
+
+  @override
+  String emergencyTag_text_born(String year) {
+    return '$year 年生';
+  }
+
+  @override
+  String get emergencyTag_text_contact => '紧急联系人';
+
+  @override
+  String emergencyTag_text_policy(String number) {
+    return '保单 $number';
+  }
+
+  @override
+  String emergencyTag_text_assistanceLine(String number) {
+    return '24 小时专线 $number';
+  }
+
+  @override
+  String emergencyTag_text_written(String date) {
+    return '$date 由 Submersion 写入';
+  }
+
+  @override
+  String get emergencyTag_text_someLeftOff => '为适应标签容量，部分信息已省略。';
+
+  @override
+  String get emergencyTag_card_qrLink => '扫码在手机上查看这些信息。';
+
+  @override
+  String get emergencyTag_card_qrCall => '扫码拨打。';
+
+  @override
+  String get emergencyTag_preview_linkOnly => '此标签只写入链接。链接打开的网页显示以下信息：';
+
+  @override
+  String get emergencyTag_printFailed => '无法生成卡片，请重试。';
+
+  @override
+  String emergencyTag_tooSmall(int capacity) {
+    return '此标签太小（$capacity 字节），连你的姓名和链接或号码都放不下。';
+  }
+
+  @override
+  String get settings_conflict_field_emergencyTagShare => '紧急标签选项';
 
   @override
   String get addChamber_title => '添加减压舱';
@@ -41351,6 +43342,82 @@ class AppLocalizationsZh extends AppLocalizations {
       one: '1 次电池循环',
     );
     return '$_temp0';
+  }
+
+  @override
+  String get equipmentCondition_exposure_lastDivedLabel => '上次潜水';
+
+  @override
+  String get equipmentCondition_exposure_divesLabel => '潜水次数';
+
+  @override
+  String get equipmentCondition_exposure_hoursLabel => '小时';
+
+  @override
+  String get equipmentCondition_exposure_today => '今天';
+
+  @override
+  String equipmentCondition_exposure_daysAgo(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 天前',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String equipmentCondition_exposure_monthsAgo(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个月前',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String equipmentCondition_exposure_yearsAgo(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 年前',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String equipmentCondition_exposure_lastDivedSemantic(
+    String ago,
+    String date,
+  ) {
+    return '上次潜水：$ago，$date';
+  }
+
+  @override
+  String get equipmentCondition_exposure_range12Months => '12 个月';
+
+  @override
+  String get equipmentCondition_exposure_rangeAllYears => '全部年份';
+
+  @override
+  String equipmentCondition_exposure_last12Months(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '过去 12 个月 $count 次潜水',
+      zero: '过去 12 个月没有潜水',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String equipmentCondition_exposure_barTooltip(
+    String period,
+    String dives,
+    String hours,
+  ) {
+    return '$period\n$dives，$hours';
   }
 
   @override
@@ -43104,6 +45171,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get common_selection_deselectAllTooltip => '取消全选';
 
   @override
+  String get common_selection_selectAllLoadFailed => '无法加载所有项目，因此未应用全选。请重试。';
+
+  @override
   String common_bulkDelete_title(int count) {
     String _temp0 = intl.Intl.pluralLogic(
       count,
@@ -43851,6 +45921,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get enum_siteField_mooringNumber => '系泊编号';
 
   @override
+  String get enum_siteField_address => '地址';
+
+  @override
+  String get enum_siteField_phone => '电话';
+
+  @override
+  String get enum_siteField_email => '电子邮件';
+
+  @override
+  String get enum_siteField_website => '网站';
+
+  @override
   String get enum_siteField_hazards => '危险';
 
   @override
@@ -43924,6 +46006,18 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get enum_siteField_mooringNumber_short => '系泊';
+
+  @override
+  String get enum_siteField_address_short => '地址';
+
+  @override
+  String get enum_siteField_phone_short => '电话';
+
+  @override
+  String get enum_siteField_email_short => '邮件';
+
+  @override
+  String get enum_siteField_website_short => '网站';
 
   @override
   String get enum_siteField_hazards_short => '危险';
@@ -46038,31 +48132,6 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get species_convict_tang_desc =>
       '体色浅淡的刺尾鱼，体侧有六道黑色竖带，常成大群在印度洋至太平洋的礁坪上啃食藻类。';
-
-  @override
-  String get species_great_hammerhead_name => '路氏双髻鲨';
-
-  @override
-  String get species_great_hammerhead_desc => '头部呈扇贝状锤形的独特鲨鱼，会在海山和离岸岛屿附近结成大群。';
-
-  @override
-  String get species_wobbegong_name => '斑纹须鲨';
-
-  @override
-  String get species_wobbegong_desc => '体形扁平、伪装出色的须鲨，口部周围有流苏状皮瓣，见于澳大利亚的温带礁区。';
-
-  @override
-  String get species_manta_ray_name => '珊瑚礁蝠鲼';
-
-  @override
-  String get species_manta_ray_desc =>
-      '姿态优雅的巨型鳐类，翼展可达 5 米，会造访清洁站并在印度洋至太平洋的礁区滤食浮游生物。';
-
-  @override
-  String get species_oceanic_manta_name => '大洋蝠鲼';
-
-  @override
-  String get species_oceanic_manta_desc => '体型最大的鳐类，翼展超过 7 米，常在离岸海山和清洁站遇见。';
 
   @override
   String get species_undulated_moray_name => '波纹裸胸鳝';
@@ -49023,6 +51092,9 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get media_credentials_secretMissing => '此设备上缺少密码';
+
+  @override
   String get media_credentials_deleteBody =>
       '将删除已保存的凭据。通过此主机关联的项目会显示“需要登录”，直到您重新添加凭据。';
 
@@ -49711,6 +51783,11 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String diveLog_listPage_semanticsDiveAtSite(int diveNumber, String siteName) {
     return '第 $diveNumber 次潜水，地点 $siteName';
+  }
+
+  @override
+  String diveLog_listPage_siteWithCountry(String siteName, String country) {
+    return '$siteName、$country';
   }
 
   @override
@@ -51882,6 +53959,28 @@ class AppLocalizationsZh extends AppLocalizations {
   String get diveLog_profileEditor_deleteProfile_failed => '无法删除剖面版本。';
 
   @override
+  String get diveLog_profileEditor_removeSource => '移除此数据源';
+
+  @override
+  String get diveLog_profileEditor_unsavedEditsHint => '请先保存或撤销你的更改，才能删除剖面。';
+
+  @override
+  String get diveLog_profileEditor_unsavedEditsHintWithSource =>
+      '请先保存或撤销你的更改，才能删除剖面或移除此数据源。';
+
+  @override
+  String get diveLog_profileEditor_deleteProfile_notPrimary =>
+      '“删除整个轮廓”只会删除主数据源轮廓的版本。';
+
+  @override
+  String get diveLog_profileEditor_deleteProfile_onlyRevision =>
+      '这是该潜水唯一的剖面版本，因此无法删除。';
+
+  @override
+  String get diveLog_profileEditor_deleteProfile_historyFailed =>
+      '无法加载剖面版本，因此目前无法删除。';
+
+  @override
   String get diveLog_profileEditor_revisionLegacyHint => '保存于版本历史之前；未关联潜水电脑';
 
   @override
@@ -52377,6 +54476,13 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get settings_cloudSync_result_databaseStopped =>
+      '此标签页中的数据库已停止工作。请重新加载页面后重试。';
+
+  @override
+  String get settings_cloudSync_reloadPage => '重新加载页面';
+
+  @override
   String get settings_cloudSync_result_previousLibraryUnreadable =>
       '无法读取先前的资料库；已根据本设备的资料库重新建立此后端。';
 
@@ -52455,6 +54561,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get media_editCard_color => '颜色';
 
   @override
+  String get media_editCard_unlink => '取消关联';
+
+  @override
   String get media_editCard_details => '详情';
 
   @override
@@ -52476,8 +54585,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get media_species_suggested => '建议';
 
   @override
-  String media_species_suggestedChip(String name, int percent) {
-    return '$name $percent%';
+  String media_species_suggestedChipLabel(String name) {
+    return '建议：$name';
   }
 
   @override
@@ -52528,13 +54637,13 @@ class AppLocalizationsZh extends AppLocalizations {
   String get media_labels_action => '物种标签';
 
   @override
-  String get media_labels_names => '名称';
+  String get media_labels_names => '名称和可能的动物';
 
   @override
-  String get media_labels_allLife => '所有生物';
+  String get media_labels_allLife => '所有检测到的对象';
 
   @override
-  String get media_labels_off => '关闭';
+  String get media_labels_off => '不显示标签';
 
   @override
   String get media_labels_analyse => '分析';
@@ -52604,13 +54713,70 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get media_labels_showAllLife => '显示所有生物';
+  String get media_labels_showAllLife => '显示所有检测到的对象';
 
   @override
   String get media_species_possibleMatches => '可能的匹配';
 
   @override
   String get media_species_cropUnavailable => '图像不在此设备上';
+
+  @override
+  String media_species_cropCountPhoto(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '此照片中有 $count 个',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String media_species_cropCountVideo(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '此视频中有 $count 个',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String media_species_cropBestOfVideo(int shown, int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 次目击中最佳的 $shown 张',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get media_species_seenAt => '出现时间';
+
+  @override
+  String media_species_seenStretch(String start, String end) {
+    return '$start 至 $end';
+  }
+
+  @override
+  String media_species_playFrom(String time) {
+    return '从 $time 开始播放';
+  }
+
+  @override
+  String get media_species_nextSighting => '下一次目击';
+
+  @override
+  String get media_species_openSpeciesPage => '物种页面';
+
+  @override
+  String get media_species_cropSuggested => '建议，未标记';
+
+  @override
+  String media_species_cropThumb(int index, int count) {
+    return '图片 $index/$count';
+  }
 
   @override
   String get media_species_taggedOnPhoto => '此照片中已标记';
@@ -52645,6 +54811,24 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get speciesReview_confirmAll => '全部确认';
+
+  @override
+  String get speciesReview_confirmAllDives => '确认所有潜水';
+
+  @override
+  String speciesReview_taggedInDives(int species, int dives) {
+    String _temp0 = intl.Intl.pluralLogic(
+      dives,
+      locale: localeName,
+      other: '$dives 次潜水',
+    );
+    String _temp1 = intl.Intl.pluralLogic(
+      species,
+      locale: localeName,
+      other: ' $species 个已标记物种',
+    );
+    return '$_temp0中有$_temp1';
+  }
 
   @override
   String get speciesReview_add => '添加';
@@ -52832,6 +55016,172 @@ class AppLocalizationsZh extends AppLocalizations {
     );
     return '$_temp0';
   }
+
+  @override
+  String get speciesBatch_findInDives => '查找物种';
+
+  @override
+  String get speciesBatch_findInLogbook => '在所有潜水中查找物种';
+
+  @override
+  String get speciesBatch_findInLogbookSubtitle => '检查每次潜水的照片和视频';
+
+  @override
+  String speciesBatch_counting(int done, int total) {
+    return '正在统计照片和视频：$done/$total 次潜水';
+  }
+
+  @override
+  String get speciesBatch_countFailed => '无法统计照片和视频。';
+
+  @override
+  String speciesBatch_dives(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 次潜水',
+      one: '1 次潜水',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String speciesBatch_inDives(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 次潜水',
+      one: '1 次潜水',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String speciesBatch_items(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 张照片和视频',
+      one: '1 张照片或视频',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String speciesBatch_toLookAt(String dives, String items) {
+    return '$dives，$items待检查。';
+  }
+
+  @override
+  String speciesBatch_applyOnly(String dives) {
+    return '没有需要检查的新内容。$dives中已找到的高置信度匹配将被标记。';
+  }
+
+  @override
+  String get speciesBatch_nothingToDo => '这些潜水的所有照片和视频都已检查过。';
+
+  @override
+  String get speciesBatch_noMedia => '这些潜水都没有照片或视频。';
+
+  @override
+  String speciesBatch_notOnDevice(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '其中 $count 个不在此设备上。',
+      one: '其中 1 个不在此设备上。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get speciesBatch_downloadThem => '下载并检查';
+
+  @override
+  String get speciesBatch_downloadAndDiscard => '下载、检查后再删除';
+
+  @override
+  String get speciesBatch_downloadAndDiscardNote =>
+      '每个下载的副本会在其照片或视频检查完后立即删除。原本已有的副本会保留。照片图库中的原件由系统管理。';
+
+  @override
+  String get speciesBatch_onDeviceOnly => '仅限此设备上已有的';
+
+  @override
+  String get speciesBatch_takesAWhile => '这可能需要一些时间。请保持应用打开：应用在后台时查找会暂停。';
+
+  @override
+  String get speciesBatch_start => '开始';
+
+  @override
+  String get speciesBatch_alreadyRunning => '已有一项物种查找正在运行。进度在每个页面上都会显示。';
+
+  @override
+  String get speciesBatch_progressTitle => '正在查找物种';
+
+  @override
+  String speciesBatch_progress(int dive, int dives, int done, int total) {
+    return '第 $dive/$dives 次潜水 · 已处理 $done/$total 张照片和视频';
+  }
+
+  @override
+  String get speciesBatch_pausedBackground => '应用在后台时已暂停';
+
+  @override
+  String get speciesBatch_stopped => '物种查找已停止。';
+
+  @override
+  String get speciesBatch_stopping => '将在当前照片或视频完成后停止…';
+
+  @override
+  String speciesBatch_summaryNotOnDevice(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已跳过 $count 个不在此设备上的项目。',
+      one: '已跳过 1 个不在此设备上的项目。',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get speciesBatch_review => '审核';
+
+  @override
+  String get speciesBatch_recheck => '同时重新检查已检查过的照片和视频';
+
+  @override
+  String get speciesBatch_recheckNote =>
+      '所有照片和视频将重新分析。你的物种标签会保留。你忽略的建议将重新出现，且不会自动添加标签。';
+
+  @override
+  String speciesBatch_percent(int percent) {
+    return '$percent%';
+  }
+
+  @override
+  String speciesBatch_started(String dives) {
+    return '正在$dives中查找物种。进度在每个页面上都会显示。';
+  }
+
+  @override
+  String speciesBatch_resumed(String dives) {
+    return '从中断处继续在$dives中查找物种。进度在每个页面上都会显示。';
+  }
+
+  @override
+  String get speciesBatch_newMediaTitle => '新的照片和视频';
+
+  @override
+  String speciesBatch_newMediaBody(String items, String dives) {
+    return '有新照片和视频的$dives：$items尚未检查物种。';
+  }
+
+  @override
+  String get speciesBatch_newMediaFind => '查找物种';
+
+  @override
+  String get speciesBatch_newMediaDismiss => '暂不';
 
   @override
   String media_species_confirmTag(String name) {
@@ -53185,6 +55535,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get media_info_checkUnavailable => '目前无法检查';
 
   @override
+  String get media_info_checkNeedsPassword => '缺少密码或密码被拒绝';
+
+  @override
   String get media_info_backupQueued => '已加入上传队列';
 
   @override
@@ -53203,6 +55556,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get enum_profileMetric_computerRmv => 'RMV（电脑）';
 
   @override
+  String get enum_profileMetric_trim => '纵倾';
+
+  @override
   String get enum_profileMetric_o2CellMv_short => '电池';
 
   @override
@@ -53216,6 +55572,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get enum_profileMetric_computerRmv_short => 'RMV';
+
+  @override
+  String get enum_profileMetric_trim_short => '纵倾';
 
   @override
   String get diveLog_o2CellSpread_label => 'O2电池离散度';
@@ -55223,6 +57582,23 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get backup_unrecognized_explanation =>
       '这些文件位于您的备份文件夹中，但不在本设备的备份历史记录内。此处只能删除本设备写入的文件：其他文件可能是另一台设备的唯一副本。';
+
+  @override
+  String get backup_unrecognized_explanation_appPrivate =>
+      '这些文件位于您的备份文件夹中，但不在本设备的备份历史记录内。此文件夹在本设备上仅供 Submersion 使用，因此其他设备不会使用这些文件，此处可以删除其中任何文件。';
+
+  @override
+  String backup_unrecognized_confirm_foreignWarning(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other:
+          '所选的 $count 个文件可能由另一台设备、之前的安装或旧版本的 Submersion 创建。如果其中包含您在其他地方没有的潜水记录，这些记录将会丢失。',
+      one:
+          '所选的 1 个文件可能由另一台设备、之前的安装或旧版本的 Submersion 创建。如果其中包含您在其他地方没有的潜水记录，这些记录将会丢失。',
+    );
+    return '$_temp0';
+  }
 
   @override
   String get backup_unrecognized_empty => '没有无法识别的备份文件。';
@@ -58606,6 +60982,90 @@ class AppLocalizationsZh extends AppLocalizations {
   String get media_info_noTags => '暂无标签';
 
   @override
+  String get media_info_gear => '装备';
+
+  @override
+  String get media_info_noGear => '未关联装备';
+
+  @override
+  String get media_info_editGear => '编辑装备';
+
+  @override
+  String media_info_openGear(String name) {
+    return '打开$name';
+  }
+
+  @override
+  String get media_gearSheet_title => '此照片中的装备';
+
+  @override
+  String get media_gearSheet_onThisDive => '本次潜水';
+
+  @override
+  String get media_gearSheet_yourGear => '你的装备';
+
+  @override
+  String get media_gearSheet_search => '搜索装备';
+
+  @override
+  String get media_gearSheet_empty => '装备清单中还没有装备';
+
+  @override
+  String get media_library_linkToGear => '关联到装备';
+
+  @override
+  String media_bulkGear_title(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 个媒体项的装备',
+      one: '1 个媒体项的装备',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String media_bulkGear_confirmAdding(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '关联到全部 $count 个媒体项',
+      one: '关联到 1 个媒体项',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String media_bulkGear_confirmRemoving(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '从全部 $count 个媒体项取消关联',
+      one: '从 1 个媒体项取消关联',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String media_bulkGear_applied(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已更新 $count 个媒体项的装备',
+      one: '已更新 1 个媒体项的装备',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String media_bulkGear_failed(String error) {
+    return '无法更新装备：$error';
+  }
+
+  @override
+  String get media_bulkGear_undoFailed => '无法撤消装备更改。';
+
+  @override
   String media_info_showWithTag(String tagName) {
     return '显示带有标签 $tagName 的媒体';
   }
@@ -58807,6 +61267,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings_setUpDevice_item_signInAction => '登录';
+
+  @override
+  String settings_setUpDevice_item_subscriptionPassword(String name) {
+    return '照片相册 $name 在此设备上需要密码。';
+  }
+
+  @override
+  String get settings_setUpDevice_item_enterPasswordAction => '输入密码';
 
   @override
   String get settings_setUpDevice_item_reconnectAction => '重新连接';
@@ -59734,6 +62202,35 @@ class AppLocalizationsZh extends AppLocalizations {
   String get changeLog_undoEntry => '撤销此更改';
 
   @override
+  String get changeLog_undoByDive => '仅撤销部分潜水…';
+
+  @override
+  String get changeLog_undoByDive_title => '撤销哪些潜水？';
+
+  @override
+  String changeLog_undoByDive_confirmTitle(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '撤销此条目中的 $count 次潜水？',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get changeLog_undoByDive_go => '撤销';
+
+  @override
+  String changeLog_undoByDive_records(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count 项更改',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get changeLog_undo_explain => '移除此操作添加的内容并撤销其他更改。会先询问，并列出您之后编辑过的内容。';
 
   @override
@@ -59792,6 +62289,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get changeLog_block_inUse => '之后的数据仍在使用此记录。';
+
+  @override
+  String get changeLog_block_sharedLibrary => '此文档属于共享潜点资料库。请在文档页面上更改。';
 
   @override
   String get changeLog_reverted => '已还原';
@@ -60132,6 +62632,48 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get equipment_photos_title => '照片';
+
+  @override
+  String get equipment_divePhotos_title => '潜水照片中';
+
+  @override
+  String get equipment_divePhotos_empty => '关联显示此装备的潜水照片。';
+
+  @override
+  String get equipment_divePhotos_link => '关联照片';
+
+  @override
+  String equipment_divePhotos_showAll(int count) {
+    return '全部显示 ($count)';
+  }
+
+  @override
+  String get equipment_divePhotos_unlink => '取消关联';
+
+  @override
+  String equipment_divePhotos_sheetTitle(String name) {
+    return '将照片关联到$name';
+  }
+
+  @override
+  String get equipment_divePhotos_divesWithGear => '使用此装备的潜水';
+
+  @override
+  String get equipment_divePhotos_allPhotos => '所有照片';
+
+  @override
+  String equipment_divePhotos_apply(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '应用 $count 项更改',
+      one: '应用 1 项更改',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get equipment_divePhotos_noPhotos => '这里还没有照片';
 
   @override
   String get equipment_photos_add => '添加照片';
@@ -60575,6 +63117,13 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get info_term_aveloProfile_body =>
       'Shearwater 的 Avelo 模式按潜水电脑的记录保存这些数值：Avelo 浮力（负值表示偏重）、Hydrotank 中剩余气体的百分比，以及电脑自身的 RMV。它们不是由应用计算的，这里的浮力也不是浮力卡片中的模型浮力。';
+
+  @override
+  String get info_term_trimProfile_label => '纵倾';
+
+  @override
+  String get info_term_trimProfile_body =>
+      '潜水电脑为自身倾斜记录的角度：正值为头朝上，负值为头朝下，0 为水平。腕式电脑的读数同时反映前臂和身体的姿态。';
 
   @override
   String get info_term_hypercapnia_label => '高碳酸血症';
@@ -61483,7 +64032,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get info_equipment_findings_summary => '状态规则在该装备的潜水和已报告问题中标记出的规律。';
 
   @override
-  String get info_equipment_exposure_summary => '该装备的使用量，按其保养计时使用的各种单位统计。';
+  String get info_equipment_exposure_summary =>
+      '该装备的使用量，按其保养计时使用的各种单位统计。图表按月或按年统计其潜水次数，截至今天。';
 
   @override
   String get info_site_altitude_summary => '潜点的海拔高度及当地气压，减压模型以此为起点。';
@@ -61849,11 +64399,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dashboard_panel_rmvTrend => 'RMV 趋势';
 
   @override
-  String dashboard_panel_lastDives(int count) {
-    return '最近 $count 次潜水';
-  }
-
-  @override
   String get dashboard_panel_noSac => '还没有带气体数据的潜水';
 
   @override
@@ -61869,6 +64414,41 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dashboard_panel_diveTypes => '潜水类型';
 
   @override
+  String dashboard_panel_avgValue(String value) {
+    return '平均 $value';
+  }
+
+  @override
+  String dashboard_panel_monthsActive(int active, int months) {
+    return '$months 个月中的 $active 个月';
+  }
+
+  @override
+  String dashboard_panel_shareShiftUp(String label, int points) {
+    return '过去 12 个月$label上升 $points 个百分点';
+  }
+
+  @override
+  String dashboard_panel_shareShiftDown(String label, int points) {
+    return '过去 12 个月$label下降 $points 个百分点';
+  }
+
+  @override
+  String dashboard_panel_depthMost(String band) {
+    return '最多：$band';
+  }
+
+  @override
+  String dashboard_panel_monthsSummary(int count) {
+    return '过去 12 个月 $count';
+  }
+
+  @override
+  String dashboard_panel_busiest(String month, int count) {
+    return '最多 $month，$count';
+  }
+
+  @override
   String get dashboard_panel_topSites => '常去潜点';
 
   @override
@@ -61882,6 +64462,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get dashboard_panel_noGear => '添加装备以跟踪其保养';
+
+  @override
+  String get dashboard_panel_addGear => '添加装备';
+
+  @override
+  String get dashboard_panel_addBuddy => '添加潜伴';
 
   @override
   String get dashboard_panel_overdue => '已逾期';
@@ -62034,73 +64620,418 @@ class AppLocalizationsZh extends AppLocalizations {
       '选择首页顶部显示的数字。尚无内容可显示的数字会被省略。';
 
   @override
-  String get diveLog_gasGfWhatIf_tissueTitle => 'Tissue loading';
+  String get dashboard_hero_error => '准备好探索深海了吗？';
 
   @override
-  String get diveLog_gasGfWhatIf_ceilingTitle => 'Depth and ceiling';
+  String get dashboard_hero_loading => '正在加载您的潜水统计...';
 
   @override
-  String get diveLog_gasGfWhatIf_maxPpO2 => 'Max ppO2';
+  String get dashboard_hero_noDives => '准备好记录您的第一次潜水了吗？';
 
   @override
-  String get diveLog_gasGfWhatIf_cnsEnd => 'CNS at end';
+  String get dashboard_hero_statDives => '潜水';
 
   @override
-  String get diveLog_gasGfWhatIf_peakTissue => 'Peak tissue loading';
+  String get dashboard_hero_statHours => '小时';
 
   @override
-  String get diveLog_gasGfWhatIf_no => 'No';
+  String get dashboard_hero_statSites => '潜点';
 
   @override
-  String get diveLog_gasGfWhatIf_yes => 'Yes';
+  String get dashboard_hero_statCountries => '国家';
 
   @override
-  String get diveLog_gasGfWhatIf_decoObligation => 'Deco obligation';
+  String get dashboard_quickActions_sectionTitle => '快捷操作';
 
   @override
-  String get diveLog_gasGfWhatIf_maxCeiling => 'Deepest ceiling';
+  String get dashboard_quickActions_insights => '洞察';
 
   @override
-  String get diveLog_gasGfWhatIf_decoShort => 'Deco';
+  String get equipment_catalogue_offerLine => '内置装备目录中有此型号的资料';
 
   @override
-  String get diveLog_gasGfWhatIf_minNdl => 'Shortest NDL';
+  String get equipment_catalogue_updatedLine => '目录中有此型号的更新资料';
 
   @override
-  String get diveLog_gasGfWhatIf_metricsTitle => 'How close to deco';
+  String get equipment_catalogue_review => '查看';
 
   @override
-  String get diveLog_gasGfWhatIf_reset => 'Reset to logged';
+  String get equipment_catalogue_linkedLine => '已关联到装备目录';
 
   @override
-  String get diveLog_gasGfWhatIf_firstCylinderNote =>
-      'Oxygen applies to the first cylinder.';
+  String get equipment_catalogue_unlink => '取消关联';
 
   @override
-  String get diveLog_gasGfWhatIf_gfHighLabel => 'GF high';
+  String equipment_catalogue_sheetSource(String publisher, String date) {
+    return '来自$publisher，核实于$date';
+  }
 
   @override
-  String get diveLog_gasGfWhatIf_gfLowLabel => 'GF low';
+  String get equipment_catalogue_publisher_manufacturer => '制造商';
 
   @override
-  String get diveLog_gasGfWhatIf_o2Label => 'Oxygen';
+  String get equipment_catalogue_publisher_libdivecomputer => 'libdivecomputer';
 
   @override
-  String get diveLog_gasGfWhatIf_whatIfLabel => 'What if';
+  String get equipment_catalogue_publisher_thirdParty => '第三方';
 
   @override
-  String get diveLog_gasGfWhatIf_loggedLabel => 'Logged';
+  String get equipment_catalogue_col_yours => '你的值';
 
   @override
-  String get diveLog_gasGfWhatIf_noProfile =>
-      'This dive has no profile to analyse.';
+  String get equipment_catalogue_col_catalogue => '目录';
 
   @override
-  String get diveLog_gasGfWhatIf_title => 'What if: gas and GF';
+  String equipment_catalogue_was(String value) {
+    return '原为 $value';
+  }
 
   @override
-  String get diveLog_detail_menu_gasGfWhatIf => 'What if: gas / GF';
+  String get equipment_catalogue_none => '无';
 
   @override
-  String get diveLog_whatIf_fullProfile => 'Include ascent (whole dive)';
+  String get equipment_catalogue_linksNote => '关联后，装备页面会显示制造商链接。';
+
+  @override
+  String get equipment_catalogue_notThisModel => '不是这个型号';
+
+  @override
+  String get equipment_catalogue_noThanks => '不用了';
+
+  @override
+  String get equipment_catalogueReview_menu => '将装备与装备目录核对';
+
+  @override
+  String get equipment_catalogueReview_title => '你的装备的目录信息';
+
+  @override
+  String equipment_catalogueReview_sectionSame(int count) {
+    return '相同型号（$count）';
+  }
+
+  @override
+  String equipment_catalogueReview_sectionCheck(int count) {
+    return '请核对（$count）';
+  }
+
+  @override
+  String equipment_catalogueReview_sectionUpdated(int count) {
+    return '目录中已更新（$count）';
+  }
+
+  @override
+  String equipment_catalogueReview_changed(String fields) {
+    return '已更改：$fields';
+  }
+
+  @override
+  String equipment_catalogueReview_changedField(
+    String field,
+    String value,
+    String yours,
+  ) {
+    return '$field $value（你的值 $yours）';
+  }
+
+  @override
+  String equipment_catalogueReview_adds(String fields) {
+    return '将添加：$fields';
+  }
+
+  @override
+  String get equipment_catalogueReview_addsLinks => '制造商链接';
+
+  @override
+  String get equipment_catalogueReview_linkOnly => '将其关联到此型号';
+
+  @override
+  String equipment_catalogueReview_record(String model) {
+    return '目录：$model';
+  }
+
+  @override
+  String equipment_catalogueReview_apply(int count) {
+    return '应用（$count）';
+  }
+
+  @override
+  String get equipment_catalogueReview_empty => '目录中还没有与你的装备匹配的内容。新型号会随目录更新加入。';
+
+  @override
+  String equipment_catalogueReview_applied(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '已更新 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get equipment_catalogueReview_error => '无法应用更改';
+
+  @override
+  String get equipment_catalogueReview_nothingApplied =>
+      '没有更新任何内容。自此列表生成后装备已更改，或缺少品牌和型号。';
+
+  @override
+  String get equipment_catalogueReview_loadError => '无法读取你的装备或目录';
+
+  @override
+  String get equipment_catalogueReview_notice => '你的装备有可用的目录信息';
+
+  @override
+  String get equipment_catalogueReview_noticeReview => '查看';
+
+  @override
+  String equipment_catalogue_apply(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '应用 $count 项',
+      one: '应用 $count 项',
+      zero: '仅关联',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get equipment_catalogue_nothingToFill =>
+      '你的数值已与此型号一致。关联后，装备页面会显示制造商链接。';
+
+  @override
+  String get equipment_manufacturer_title => '制造商信息';
+
+  @override
+  String get equipment_manufacturer_product => '产品页面';
+
+  @override
+  String get equipment_manufacturer_manual => '手册';
+
+  @override
+  String get equipment_manufacturer_support => '支持';
+
+  @override
+  String get equipment_manufacturer_unlink => '取消与目录的关联';
+
+  @override
+  String get settings_equipmentCatalogue_title => '下载装备目录更新';
+
+  @override
+  String get settings_equipmentCatalogue_subtitle =>
+      '每天最多检查一次 GitHub。不会发送任何关于你或你的装备的信息。';
+
+  @override
+  String equipment_manufacturer_checked(String date) {
+    return '核实于$date';
+  }
+
+  @override
+  String get attrLabel_environmentally_sealed => '环境密封';
+
+  @override
+  String get attrLabel_lp_ports => '低压接口';
+
+  @override
+  String get attrLabel_hp_ports => '高压接口';
+
+  @override
+  String get attrLabel_internal_volume_ml => '内部容积 (mL)';
+
+  @override
+  String get attrHelper_burn_time_h => '全功率下，按制造商标称';
+
+  @override
+  String get attrHelper_pocket_capacity_kg => '口袋可容纳的重量';
+
+  @override
+  String equipment_estimate_offer(String value, String model) {
+    return '约 $value，参照 $model';
+  }
+
+  @override
+  String get equipment_estimate_use => '使用';
+
+  @override
+  String equipment_estimate_source(String model) {
+    return '根据 $model 估算';
+  }
+
+  @override
+  String equipment_estimate_about(String value) {
+    return '约 $value';
+  }
+
+  @override
+  String get currencyPicker_searchHint => '按代码或名称搜索';
+
+  @override
+  String get currencyPicker_section_preferred => '首选';
+
+  @override
+  String get currencyPicker_section_all => '所有货币';
+
+  @override
+  String get currencyPicker_noMatches => '没有匹配的货币';
+
+  @override
+  String get settings_currencies_title => '货币';
+
+  @override
+  String get settings_currencies_subtitle => '默认货币及在选择器中优先列出的货币';
+
+  @override
+  String get settings_currencies_enabled => '已启用的货币';
+
+  @override
+  String get settings_currencies_enabledHint =>
+      '按此顺序列在每个货币选择器的最前面。拖动以重新排序。点按星标即可设为默认货币。';
+
+  @override
+  String get settings_currencies_other => '其他货币';
+
+  @override
+  String get settings_currencies_default => '默认';
+
+  @override
+  String get settings_currencies_setDefault => '设为默认货币';
+
+  @override
+  String get settings_currencies_reset => '恢复默认';
+
+  @override
+  String get settings_currencies_resetDone => '已重置启用的货币';
+
+  @override
+  String get settings_currencies_undo => '撤销';
+
+  @override
+  String get settings_conflict_field_preferredCurrencyCodes => '已启用的货币';
+
+  @override
+  String documents_libraryShare_switch(String library) {
+    return '与$library共享';
+  }
+
+  @override
+  String get documents_libraryShare_hint => '资料库的每位成员都可以打开';
+
+  @override
+  String documents_libraryShare_sharedWith(String library) {
+    return '已与$library共享';
+  }
+
+  @override
+  String get documents_libraryShare_onlyYou => '仅自己';
+
+  @override
+  String get documents_libraryShare_removeFromLibrary => '从资料库中移除';
+
+  @override
+  String documents_libraryShare_unshareTitle(String library) {
+    return '停止与$library共享？';
+  }
+
+  @override
+  String get documents_libraryShare_unshareBody =>
+      '其他成员将在下次同步时失去此文档。你会保留一份私人副本。';
+
+  @override
+  String get documents_libraryShare_unshareConfirm => '停止共享';
+
+  @override
+  String documents_libraryShare_removeTitle(String library) {
+    return '从$library中移除？';
+  }
+
+  @override
+  String get documents_libraryShare_removeBody => '所有成员将在下次同步时失去此文档。';
+
+  @override
+  String get documents_libraryShare_removed => '已从资料库中移除';
+
+  @override
+  String documents_libraryShare_lastEdited(String name, String date) {
+    return '最后编辑：$name，$date';
+  }
+
+  @override
+  String get documents_filter_sharedLibraries => '共享资料库';
+
+  @override
+  String get popOut_openProfileWindow => '在新窗口中打开';
+
+  @override
+  String get popOut_pin => '固定到此潜水';
+
+  @override
+  String get popOut_unpin => '跟随主窗口';
+
+  @override
+  String get popOut_selectDivePlaceholder => '请在主窗口中选择一次潜水';
+
+  @override
+  String get popOut_lockedPlaceholder => '请在主窗口中解锁 Submersion';
+
+  @override
+  String popOut_windowTitle(String dive) {
+    return '剖面图：$dive';
+  }
+
+  @override
+  String get popOut_connectFailed => '此窗口无法访问日志。请关闭后重试。';
+
+  @override
+  String get dashboard_greeting_afternoon => '下午好';
+
+  @override
+  String get dashboard_greeting_evening => '晚上好';
+
+  @override
+  String get dashboard_greeting_morning => '上午好';
+
+  @override
+  String dashboard_greeting_withName(Object greeting, Object name) {
+    return '$greeting, $name!';
+  }
+
+  @override
+  String dashboard_greeting_withoutName(Object greeting) {
+    return '$greeting!';
+  }
+
+  @override
+  String get dashboard_hero_diverFallbackName => '潜水员';
+
+  @override
+  String get dashboard_hero_divesLoggedOne => '已记录 1 次潜水';
+
+  @override
+  String dashboard_hero_divesLoggedOther(Object count) {
+    return '已记录 $count 次潜水';
+  }
+
+  @override
+  String get dashboard_hero_divesTotalOne => '1 次潜水';
+
+  @override
+  String dashboard_hero_divesTotalOther(Object count) {
+    return '$count 次潜水';
+  }
+
+  @override
+  String dashboard_hero_hoursUnderwater(Object hours) {
+    return '水下 $hours 小时';
+  }
+
+  @override
+  String dashboard_hero_minutesUnderwater(Object minutes) {
+    return '水下 $minutes 分钟';
+  }
+
+  @override
+  String get dashboard_semantics_greetingBanner => '仪表盘问候横幅';
+
+  @override
+  String get dashboard_hero_search => '搜索潜水、潜水点、潜伴、装备';
 }

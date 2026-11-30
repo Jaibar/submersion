@@ -25,6 +25,7 @@ const _linkTables = {
   'dive_tags',
   'document_tags',
   'equipment_tags',
+  'media_equipment',
   'media_people',
   'media_species',
   'media_tags',
@@ -73,6 +74,9 @@ const _unexposedTables = {
   'imported_files',
   // Which insights a diver dismissed: screen state.
   'insight_observation_dismissals',
+  // A diver's cover crop and ID practice boxes per species: screen state.
+  'species_covers',
+  'species_practice',
   // Personal notes on a shared library site, keyed by a device-synced id.
   'library_site_notes',
   // Connection configuration, beside the credentials.
@@ -253,7 +257,7 @@ void main() {
         .insert(
           DocumentsCompanion.insert(
             id: 'doc',
-            diverId: kDiverA,
+            diverId: const Value(kDiverA),
             type: 'insurance',
             createdAt: t,
             updatedAt: t,

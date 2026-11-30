@@ -24,6 +24,7 @@ import 'package:submersion/core/database/dive_water_temp_fill.dart';
 import 'package:submersion/core/database/imported_computer_identity.dart';
 import 'package:submersion/core/database/snapshot_serial_heal.dart';
 import 'package:submersion/core/matching/match_scorer.dart';
+import 'package:submersion/core/profile/surfacing_pressure.dart';
 import 'package:submersion/core/profile/tank_pressure_glitches.dart';
 import 'package:submersion/core/services/sync/event_scope_tombstone.dart';
 import 'package:submersion/core/util/wall_clock_utc.dart';
@@ -1654,6 +1655,11 @@ class DiveComputerRepository {
     // dive matched to an existing row keeps the trip the diver gave it, or
     // left it out of.
     String? tripId,
+    // The diver's "Tank pressure at surfacing" setting: a cylinder whose end
+    // pressure is derived from its own series below takes the reading at
+    // surfacing rather than whatever the computer logged on the surface
+    // afterwards, such as a closed valve's 0 bar (issue #5000).
+    bool trimTankPressureAtSurfacing = true,
   }) async {
     try {
       _log.info('Importing profile from computer $computerId');
@@ -1675,14 +1681,6 @@ class DiveComputerRepository {
       // computer's own tanks are written.
       String? defaultSetId;
       var computerSetIds = const <String>[];
-
-      // A bottom time the source reported, bounded by the runtime so it
-      // cannot come out longer than the dive (issue #1642).
-      final reportedBottomTimeSeconds = bottomTimeSeconds == null
-          ? null
-          : (bottomTimeSeconds < durationSeconds
-                ? bottomTimeSeconds
-                : durationSeconds);
 
       if (isNewDive) {
         // Create a new dive for this profile
@@ -1713,9 +1711,12 @@ class DiveComputerRepository {
         // otherwise calculate it from the profile, bounded by that runtime
         // so it cannot come out longer than the dive (issue #1642).
         final effectiveBottomTimeSeconds =
-            reportedBottomTimeSeconds ??
-            _calculateBottomTimeFromPoints(
-              points,
+            BottomTimeCalculator.secondsForRecordedDive(
+              reportedSeconds: bottomTimeSeconds,
+              samples: [
+                for (final point in points)
+                  (timestamp: point.timestamp, depth: point.depth),
+              ],
               totalDurationSeconds: durationSeconds,
             );
 
@@ -2128,6 +2129,7 @@ class DiveComputerRepository {
               for (final tank in tanks)
                 (index: tank.index, startPressure: tank.startPressure),
             ],
+            computerId: computerId,
           );
           final serialNow = DateTime.now().millisecondsSinceEpoch;
           for (final MapEntry(key: index, value: row) in matches.entries) {
@@ -2261,6 +2263,10 @@ class DiveComputerRepository {
         // tanks this import inserted: a stored tank's pressures are the
         // diver's to keep.
         if (tanks != null) {
+          // Where the dive ended, read once for every tank's surfacing rule.
+          final depths = [
+            for (final p in points) (t: p.timestamp, depth: p.depth),
+          ];
           for (final entry in insertEntries) {
             final tankIndex = entry.key;
             final pressurePoints = entry.value;
@@ -2270,11 +2276,15 @@ class DiveComputerRepository {
             final tank = tanks.firstWhere((t) => t.index == tankIndex);
             if (tank.startPressure == null || tank.endPressure == null) {
               // Signal dropouts at either end of the series must not become
-              // the recorded pressure (#2441).
-              final endpoints = cleanSeriesEndpoints([
+              // the recorded pressure (#2441), nor a valve closed on the
+              // surface after the dive (#5000).
+              final readings = [
                 for (final p in pressurePoints)
                   (t: p.timestamp, bar: p.pressure),
-              ]);
+              ];
+              final endpoints = trimTankPressureAtSurfacing
+                  ? seriesEndpointsAtSurfacing(readings, depths: depths)
+                  : cleanSeriesEndpoints(readings);
               if (endpoints == null) continue;
               final tankId = tankIdsByIndex[tankIndex]!;
               await (_db.update(
@@ -2955,25 +2965,8 @@ class DiveComputerRepository {
         aveloBuoyancy: p.aveloBuoyancy,
         aveloGasRemaining: p.aveloGasRemaining,
         computerRmv: p.computerRmv,
+        trim: p.trim,
       );
-
-  /// Calculate bottom time (seconds) from profile points.
-  ///
-  /// Delegates to [BottomTimeCalculator]: bottom time runs from surface
-  /// departure to the start of the final ascent, so multilevel dives
-  /// count their shallower segments. The result never exceeds
-  /// [totalDurationSeconds], the computer's own reported runtime.
-  ///
-  /// Returns null if profile data is insufficient for calculation.
-  int? _calculateBottomTimeFromPoints(
-    List<ProfilePointData> points, {
-    required int totalDurationSeconds,
-  }) {
-    return BottomTimeCalculator.secondsFromSamples([
-      for (final point in points)
-        (timestamp: point.timestamp, depth: point.depth),
-    ], totalDurationSeconds: totalDurationSeconds);
-  }
 
   /// Map libdivecomputer event type strings to ProfileEventType enum names.
   ///
@@ -3179,6 +3172,9 @@ class ProfilePointData {
   final int? aveloGasRemaining;
   final double? computerRmv;
 
+  /// The computer's own pitch in degrees, positive head up (issue #5098).
+  final double? trim;
+
   const ProfilePointData({
     required this.timestamp,
     required this.depth,
@@ -3216,6 +3212,7 @@ class ProfilePointData {
     this.aveloBuoyancy,
     this.aveloGasRemaining,
     this.computerRmv,
+    this.trim,
   });
 }
 

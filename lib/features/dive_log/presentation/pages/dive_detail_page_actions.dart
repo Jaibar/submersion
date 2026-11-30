@@ -193,6 +193,14 @@ mixin _DiveDetailPageActions on ConsumerState<DiveDetailPage> {
     // the flag is already cleared. The promotion throws then, and nothing
     // awaits this callback, so it must not escape.
     if (_promoting) return false;
+    // A plan dated after tomorrow cannot have been dived: it is logged once
+    // its entry is moved to the day it was (issue #5166).
+    if (!dive.isDraft && datedAfterTomorrow(dive.effectiveEntryTime)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.diveLog_planned_datedAhead)),
+      );
+      return false;
+    }
     _promoting = true;
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.of(context);
@@ -320,28 +328,17 @@ mixin _DiveDetailPageActions on ConsumerState<DiveDetailPage> {
     String sourceName,
   ) {
     final container = ProviderScope.containerOf(context, listen: false);
-    void afterChange() {
-      final active = container.read(activeDiveSourceProvider(dive.id).notifier);
-      if (active.state == sourceId) active.state = null;
-      final overlays = container.read(overlaySourcesProvider(dive.id).notifier);
-      if (overlays.state.contains(sourceId)) {
-        overlays.state = {...overlays.state}..remove(sourceId);
-      }
-      scheduleQualityScan([dive.id]);
-      scheduleSensorSummaryRefresh([dive.id], force: true);
-      scheduleDerivedMetricsRefresh([dive.id], force: true);
-      _refreshDive(container, dive.id);
-      container.invalidate(paginatedDiveListProvider);
-      container.invalidate(divesProvider);
-    }
-
     return removeSourceWithUndo(
       context,
       ref,
       diveId: dive.id,
       sourceId: sourceId,
       sourceName: sourceName,
-      afterChange: afterChange,
+      afterChange: () => refreshAfterSourceRemoval(
+        container,
+        diveId: dive.id,
+        sourceId: sourceId,
+      ),
       offerUndo: false,
     );
   }

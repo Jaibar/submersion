@@ -70,6 +70,10 @@ final Map<String, ConflictField> peoplePlanningFields = {
     (l) => l.settings_conflict_field_buddyCardShare,
     FieldKind.opaque,
   ),
+  'emergencyTagShare': ConflictField(
+    (l) => l.settings_conflict_field_emergencyTagShare,
+    FieldKind.opaque,
+  ),
   'builtinKey': ConflictField(
     (l) => l.settings_conflict_field_builtinKey,
     FieldKind.shortText,
@@ -474,6 +478,10 @@ final Map<String, ConflictField> peoplePlanningFields = {
   'setpointSwitchDepth': ConflictField(
     (l) => l.settings_conflict_field_setpointSwitchDepth,
     FieldKind.depth,
+  ),
+  'setpointSwitchOff': ConflictField(
+    (l) => l.settings_conflict_field_setpointSwitchOff,
+    FieldKind.boolean,
   ),
   // scrInjectionRate shares the logged dive's entry (dive_log_fields.dart):
   // same column name, same volume-rate kind.

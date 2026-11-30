@@ -138,7 +138,7 @@ void main() {
       expect(markerIn(suggestedRowKey), findsOneWidget);
       expect(markerIn(taggedRowKey), findsNothing);
       // The dive's list: a review row passes no photo position.
-      expect(nearbyAsked.toSet(), {(diveId: 'd1', photo: null)});
+      expect(nearbyAsked.toSet(), {(diveId: 'd1', photo: null, siteId: null)});
     });
 
     testWidgets('a tagged row of a catalogue species on the list says so', (
@@ -227,7 +227,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(nearbyAsked.toSet(), {
-        (diveId: null, photo: const GeoPoint(12.2, -68.3)),
+        (diveId: null, photo: const GeoPoint(12.2, -68.3), siteId: null),
       });
       expect(markerIn('species_review_row_g:1_e'), findsOneWidget);
     });
@@ -356,6 +356,59 @@ void main() {
       await tester.tap(find.text('Queen Parrotfish'));
       await tester.pumpAndSettle();
       expect(find.text('Recorded nearby'), findsOneWidget);
+    });
+
+    testWidgets('neither a row nor its photos show a score: a model score is '
+        'not how often a name is right (issue #5121)', (tester) async {
+      final twoPhotos = ReviewRow(
+        key: 'g:1',
+        candidate: suggestedRow.candidate,
+        items: [
+          ...suggestedRow.items,
+          ReviewItem(
+            media: testMediaItem(id: 'c', diveId: 'd1'),
+            suggestion: suggestion,
+            score: 0.64,
+          ),
+        ],
+      );
+      await pump(tester, taggedRows: const [], suggestedRows: [twoPhotos]);
+      expect(find.textContaining('%'), findsNothing);
+      await tester.tap(find.text('Queen Parrotfish'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('%'), findsNothing);
+    });
+  });
+
+  group('a row on a phone and on a desktop (issue #5127)', () {
+    Future<void> at(WidgetTester tester, double width) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = Size(width, 900);
+      addTearDown(tester.view.reset);
+      await pump(tester, taggedRows: [tagRow]);
+    }
+
+    final name = find.text('Rock Beauty');
+    final keep = find.byKey(const ValueKey('species_review_keep_s:sp1'));
+
+    testWidgets('on a phone its buttons go under the name', (tester) async {
+      await at(tester, 400);
+
+      expect(
+        tester.getTopLeft(keep).dy,
+        greaterThan(tester.getBottomLeft(name).dy),
+      );
+      // The name keeps one line.
+      expect(tester.getSize(name).height, lessThan(30));
+    });
+
+    testWidgets('on a desktop its buttons sit beside it', (tester) async {
+      await at(tester, 1000);
+
+      expect(
+        tester.getTopLeft(keep).dy,
+        lessThan(tester.getBottomLeft(name).dy),
+      );
     });
   });
 
@@ -555,5 +608,154 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Nothing to review'), findsNothing);
+  });
+
+  group('Confirm all, one place per section (issue #5127)', () {
+    ReviewRow tagRowOf(String diveId, String speciesId, String mediaId) =>
+        ReviewRow(
+          key: 's:$speciesId',
+          species: Species(
+            id: speciesId,
+            commonName: 'Fish $speciesId',
+            category: SpeciesCategory.fish,
+          ),
+          items: [
+            ReviewItem(
+              media: testMediaItem(id: mediaId, diveId: diveId),
+              tag: MediaSpeciesTag(
+                id: 't-$mediaId',
+                mediaId: mediaId,
+                speciesId: speciesId,
+                createdAt: DateTime.utc(2026),
+                unconfirmed: true,
+              ),
+            ),
+          ],
+        );
+
+    Future<void> pumpLog(WidgetTester tester, List<ReviewGroup> groups) async {
+      saver = _Saver();
+      await tester.pumpWidget(
+        await mediaTestApp(
+          overrides: [
+            speciesReviewProvider(
+              const LogReviewScope(),
+            ).overrideWith((ref) async => groups),
+            speciesReviewSaverProvider.overrideWithValue(saver),
+            recordedNearbyListProvider.overrideWith(
+              (ref, request) async => null,
+            ),
+          ],
+          home: const SpeciesReviewPage(scope: LogReviewScope()),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final d1 = ReviewGroup(
+      kind: ReviewGroupKind.dive,
+      diveId: 'd1',
+      diveNumber: 1,
+      tagged: [tagRowOf('d1', 'sp1', 'a'), tagRowOf('d1', 'sp2', 'b')],
+      suggested: const [],
+    );
+    final d2 = ReviewGroup(
+      kind: ReviewGroupKind.dive,
+      diveId: 'd2',
+      diveNumber: 2,
+      tagged: [tagRowOf('d2', 'sp3', 'c')],
+      suggested: const [],
+    );
+
+    testWidgets('a dive\'s Confirm all sits in its section heading', (
+      tester,
+    ) async {
+      await pump(tester, taggedRows: [tagRow]);
+
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('species_review_tagged_heading_d1')),
+          matching: find.byKey(const ValueKey('species_review_confirm_all_d1')),
+        ),
+        findsOneWidget,
+      );
+      // One dive: nothing above it to confirm every dive.
+      expect(
+        find.byKey(const ValueKey('species_review_confirm_all_dives')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a dive\'s Confirm all confirms that dive\'s tags only', (
+      tester,
+    ) async {
+      await pumpLog(tester, [d1, d2]);
+
+      await tester.tap(
+        find.byKey(const ValueKey('species_review_confirm_all_d1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(save());
+      await tester.pumpAndSettle();
+
+      final edits = saver.saved.single;
+      expect(edits.decisionFor('s:sp1', 'a'), ReviewDecision.confirm);
+      expect(edits.decisionFor('s:sp2', 'b'), ReviewDecision.confirm);
+      expect(edits.decisionFor('s:sp3', 'c'), isNull);
+    });
+
+    testWidgets('a species tagged on several dives counts once on top', (
+      tester,
+    ) async {
+      final again = ReviewGroup(
+        kind: ReviewGroupKind.dive,
+        diveId: 'd2',
+        diveNumber: 2,
+        tagged: [tagRowOf('d2', 'sp1', 'c')],
+        suggested: const [],
+      );
+      await pumpLog(tester, [d1, again]);
+
+      expect(find.text('2 tagged species in 2 dives'), findsOneWidget);
+    });
+
+    testWidgets('over several dives, one button on top confirms them all', (
+      tester,
+    ) async {
+      await pumpLog(tester, [d1, d2]);
+
+      expect(find.text('3 tagged species in 2 dives'), findsOneWidget);
+      final all = find.byKey(
+        const ValueKey('species_review_confirm_all_dives'),
+      );
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+
+      // Every tag decided: nothing left for it to do.
+      expect(tester.widget<TextButton>(all).onPressed, isNull);
+      await tester.tap(save());
+      await tester.pumpAndSettle();
+      final edits = saver.saved.single;
+      expect(edits.decisionFor('s:sp1', 'a'), ReviewDecision.confirm);
+      expect(edits.decisionFor('s:sp3', 'c'), ReviewDecision.confirm);
+    });
+
+    testWidgets('no button on top when only one dive has tags', (tester) async {
+      await pumpLog(tester, [
+        d1,
+        ReviewGroup(
+          kind: ReviewGroupKind.dive,
+          diveId: 'd2',
+          diveNumber: 2,
+          tagged: const [],
+          suggested: [suggestedRow],
+        ),
+      ]);
+
+      expect(
+        find.byKey(const ValueKey('species_review_confirm_all_dives')),
+        findsNothing,
+      );
+    });
   });
 }

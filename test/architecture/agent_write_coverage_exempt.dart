@@ -52,6 +52,10 @@ final exempt = <String, String>{
       'crops the on-device model cut from media; derived by the app',
   'lib/features/species_id/data/repositories/identification_embedding_repository.dart:*':
       'a cache',
+  'lib/features/marine_life/data/repositories/species_cover_repository.dart:*':
+      'which picture stands for a species on the Species pages: screen state',
+  'lib/features/marine_life/data/repositories/species_practice_repository.dart:*':
+      'ID practice progress, not a record of the diving',
   'lib/features/insights/data/repositories/observation_dismissals_repository.dart:*':
       'the state of derived findings, recomputed from records',
   'lib/features/data_quality/data/repositories/quality_findings_repository.dart:*':
@@ -67,6 +71,11 @@ final exempt = <String, String>{
     '$gear/equipment_repository_impl.dart:$method':
         'a shortcut for a status change, which equipment covers through '
         'updateEquipment',
+  'lib/features/trips/data/repositories/trip_equipment_repository.dart:packInBag':
+      'a shortcut for pack then assignBag, which trips covers as '
+      'equipment_ids and bag_contents',
+  'lib/features/trips/data/repositories/trip_equipment_repository.dart:assignBag':
+      'a one-item assignBags, which trips covers as bag_contents',
   '$gear/equipment_repository_impl.dart:createEquipmentWithTags':
       'the demo data seeder\'s create, which equipment covers as fields and '
       'a tags relation',
@@ -80,11 +89,14 @@ final exempt = <String, String>{
     'cylinder_gear_links.dart:*',
     'equipment_location_buddy_links.dart:*',
     'equipment_location_center_links.dart:*',
+    'equipment_seller_links.dart:*',
     'equipment_tag_repository.dart:deleteLinksForEquipment',
     'equipment_share_repository.dart:deleteForEquipment',
     'equipment_location_move_repository.dart:deleteForEquipment',
   ])
     '$gear/$step': 'an inner step of a delete of its owner',
+  '$gear/equipment_seller_rules.dart:applySellerRules':
+      'a rule every equipment save applies, which equipment covers',
   '$gear/equipment_location_move_repository.dart:recordMoveGroups':
       'a bulk shortcut for moves, which equipment_location_moves covers '
       'one move at a time through recordMoves',
@@ -150,8 +162,12 @@ final exempt = <String, String>{
     'lib/features/media/data/repositories/media_repository.dart:markAsVerified',
     'lib/features/media/data/repositories/media_repository.dart:markOrphaned',
     'lib/features/media/data/repositories/media_repository.dart:markVerified',
+    // The move a corrected capture time makes in the background (#5205).
+    'lib/features/media/data/repositories/media_repository.dart:reassignMediaToDiveIfStillOn',
     'lib/features/media/data/repositories/media_repository.dart:saveEnrichment',
     'lib/features/media/data/repositories/media_repository.dart:saveEnrichments',
+    // A subscribed feed's own columns (issue #5205).
+    'lib/features/media/data/repositories/media_repository.dart:updateManifestFields',
     'lib/features/nav_track/data/repositories/nav_track_repository_imports.dart:insertImportedRoute',
     'lib/features/nav_track/data/repositories/nav_track_repository.dart:replace',
     // Re-reads a track's recording from the console file it was imported
@@ -187,6 +203,11 @@ final exempt = <String, String>{
         'as fields through updateSite; the catalogue link and the answers '
         'it also writes are the app\'s bookkeeping about a built-in '
         'record, not a record of the diver\'s diving',
+  // Linking a gear item to the built-in equipment catalogue (issue #5118).
+  '$gear/equipment_repository_impl.dart:setCatalogueLink':
+      'the catalogue link and answers are the app\'s bookkeeping about a '
+      'built-in record, not a record of the diver\'s diving; the values a '
+      'review fills are fields equipment covers through updateEquipment',
   // Bulk shortcuts.
   for (final method in const [
     'lib/features/buddies/data/repositories/buddy_merge_repository.dart:bulkDeleteBuddies',
@@ -270,6 +291,8 @@ final exempt = <String, String>{
     'lib/features/media/data/repositories/media_people_buddy_merge.dart:undoMediaPeopleMerge',
     'lib/features/media/data/repositories/media_people_repository.dart:deleteForBuddies',
     'lib/features/media/data/repositories/media_people_repository.dart:deleteForMedia',
+    'lib/features/media/data/repositories/media_gear_repository.dart:deleteForEquipment',
+    'lib/features/media/data/repositories/media_gear_repository.dart:deleteForMedia',
     'lib/features/media/data/repositories/media_repository.dart:unlinkMediaFromDeletedDives',
     'lib/features/media/data/repositories/media_repository.dart:unlinkMediaFromDeletedEquipment',
     'lib/features/media/data/repositories/media_repository.dart:unlinkMediaFromDeletedSites',
@@ -419,6 +442,7 @@ final exempt = <String, String>{
     'lib/features/media/data/repositories/manifest_subscription_repository.dart:recordPollNotModified',
     'lib/features/media/data/repositories/manifest_subscription_repository.dart:recordPollSuccess',
     'lib/features/media/data/repositories/manifest_subscription_repository.dart:setActive',
+    'lib/features/media/data/repositories/manifest_subscription_repository.dart:setPollInterval',
     'lib/features/media/data/repositories/manifest_subscription_repository.dart:updateUrlAndDisplayName',
     'lib/features/media/data/repositories/media_repair_log_repository.dart:record',
     'lib/features/media/data/repositories/media_repository.dart:clearRemoteCompressed',

@@ -7,6 +7,7 @@ import 'package:submersion/core/platform/device_capabilities.dart';
 import 'package:submersion/core/theme/status_colors.dart';
 import 'package:submersion/features/media/domain/entities/media_item.dart';
 import 'package:submersion/features/media/presentation/widgets/media_viewer_toolbar.dart';
+import 'package:submersion/features/media/presentation/widgets/toolbar_progress_ring.dart';
 import 'package:submersion/l10n/arb/app_localizations.dart';
 import 'package:submersion/shared/widgets/record_editing/record_edit_bar.dart';
 
@@ -71,6 +72,7 @@ void main() {
       double textScale = 1.0,
       bool browser = false,
       bool unlockable = false,
+      bool unlinkable = false,
       bool writeControls = true,
       String? writeMetadataDisabledReason,
       bool editing = false,
@@ -83,6 +85,7 @@ void main() {
       ToolbarTone? tone,
       String? labelsLabel,
       Brightness brightness = Brightness.light,
+      bool exportOverlays = true,
     }) async {
       tester.view.physicalSize = Size(width, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -142,9 +145,16 @@ void main() {
                           marineLifeLabel: labelsLabel,
                           onReupload: (_) => calls.add('reupload'),
                           onAdjustColor: () => calls.add('adjust_color'),
+                          onExportOverlays: exportOverlays
+                              ? (_) => calls.add('export_overlays')
+                              : null,
                           onUnlock: unlockable
                               ? () => calls.add('unlock')
                               : null,
+                          onUnlinkMedia: unlinkable
+                              ? () => calls.add('unlink')
+                              : null,
+                          unlinkLabel: 'Unlink from dive',
                           writeControls: writeControls,
                           writeMetadataDisabledReason:
                               writeMetadataDisabledReason,
@@ -171,6 +181,73 @@ void main() {
       await tester.pump();
       return calls;
     }
+
+    group('export with overlays (#5143)', () {
+      testWidgets('is offered and runs', (tester) async {
+        final calls = await pumpFull(tester, 1600);
+        expect(
+          find.byKey(const ValueKey('viewer_export_overlays')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('viewer_export_overlays')));
+        expect(calls, ['export_overlays']);
+      });
+
+      testWidgets('is not offered without a callback', (tester) async {
+        await pumpFull(tester, 1600, exportOverlays: false);
+        expect(
+          find.byKey(const ValueKey('viewer_export_overlays')),
+          findsNothing,
+        );
+      });
+    });
+
+    group('unlink (#5126)', () {
+      testWidgets('is drawn only in the editing bar', (tester) async {
+        await pumpFull(tester, 1280, unlinkable: true);
+        expect(find.byKey(const ValueKey('viewer_unlink')), findsNothing);
+
+        final calls = await pumpFull(
+          tester,
+          1280,
+          unlinkable: true,
+          editing: true,
+        );
+        expect(find.byKey(const ValueKey('viewer_unlink')), findsOneWidget);
+        expect(find.byTooltip('Unlink from dive'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('viewer_unlink')));
+        expect(calls, ['unlink']);
+      });
+
+      testWidgets('none without a callback', (tester) async {
+        await pumpFull(tester, 1280, editing: true);
+        expect(find.byKey(const ValueKey('viewer_unlink')), findsNothing);
+      });
+
+      testWidgets('a browser never draws it', (tester) async {
+        await pumpFull(
+          tester,
+          1280,
+          unlinkable: true,
+          editing: true,
+          browser: true,
+        );
+        expect(find.byKey(const ValueKey('viewer_unlink')), findsNothing);
+      });
+
+      testWidgets('on a phone it goes to the overflow menu first', (
+        tester,
+      ) async {
+        await pumpFull(tester, 430, unlinkable: true, editing: true);
+        expect(find.byKey(const ValueKey('viewer_unlink')), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('viewer_overflow')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('viewer_menu_unlink')),
+          findsOneWidget,
+        );
+      });
+    });
 
     testWidgets('a browser keeps only the viewing actions (#4121)', (
       tester,
@@ -270,13 +347,18 @@ void main() {
           labels: true,
           ring: const ToolbarRing(0.42),
         );
-        final ring = tester.widget<CircularProgressIndicator>(
+        final ring = tester.widget<ToolbarProgressRing>(
           find.descendant(
             of: labelsKey,
-            matching: find.byType(CircularProgressIndicator),
+            matching: find.byType(ToolbarProgressRing),
           ),
         );
         expect(ring.value, 0.42);
+        // How far the scan has got, in words, on the icon (issue #5209).
+        expect(
+          find.descendant(of: labelsKey, matching: find.text('42%')),
+          findsOneWidget,
+        );
       });
 
       // The ring is drawn round the icon, never makes its button bigger, so
@@ -295,26 +377,29 @@ void main() {
           final button = measure();
           final band = bar();
 
-          await pumpFull(
-            tester,
-            1280,
-            labels: true,
-            editing: editing,
-            ring: const ToolbarRing(),
-          );
-          // Still 32 px across: 4 px out from the 24 px icon all round.
-          expect(
-            tester.getSize(
-              find.descendant(
-                of: labelsKey,
-                matching: find.byType(CircularProgressIndicator),
+          // A photo's spinning ring, and a video's with its badge.
+          for (final ring in const [ToolbarRing(), ToolbarRing(0.42)]) {
+            await pumpFull(
+              tester,
+              1280,
+              labels: true,
+              editing: editing,
+              ring: ring,
+            );
+            // Still 32 px across: 4 px out from the 24 px icon all round.
+            expect(
+              tester.getSize(
+                find.descendant(
+                  of: labelsKey,
+                  matching: find.byKey(ToolbarProgressRing.ringKey),
+                ),
               ),
-            ),
-            const Size.square(32),
-          );
-          expect(measure(), button);
-          expect(bar(), band);
-          expect(tester.takeException(), isNull);
+              const Size.square(32),
+            );
+            expect(measure(), button);
+            expect(bar(), band);
+            expect(tester.takeException(), isNull);
+          }
         }, variant: TargetPlatformVariant.all());
       }
 
@@ -372,12 +457,59 @@ void main() {
               StatusColors.dark.warn.accent,
             );
             expect(await colour(ToolbarTone.ok), StatusColors.dark.ok.accent);
+            // A light theme's primary is a dark tone that all but vanished
+            // on the dark bar; its inverse is the one made for a dark
+            // surface (issue #5209).
+            final scheme = ThemeData(brightness: brightness).colorScheme;
+            final active = brightness == Brightness.light
+                ? scheme.inversePrimary
+                : scheme.primary;
+            expect(await colour(ToolbarTone.active), active);
+
+            // The ring round it, and its badge, take the same accent.
+            await pumpFull(
+              tester,
+              1280,
+              labels: true,
+              tone: ToolbarTone.active,
+              ring: const ToolbarRing(0.42),
+              brightness: brightness,
+            );
             expect(
-              await colour(ToolbarTone.active),
-              ThemeData(brightness: brightness).colorScheme.primary,
+              tester
+                  .widget<ToolbarProgressRing>(
+                    find.descendant(
+                      of: labelsKey,
+                      matching: find.byType(ToolbarProgressRing),
+                    ),
+                  )
+                  .accent,
+              active,
             );
           });
         }
+
+        testWidgets('on the pale editing bar the ring takes the theme\'s '
+            'primary', (tester) async {
+          await pumpFull(
+            tester,
+            1280,
+            labels: true,
+            editing: true,
+            ring: const ToolbarRing(0.42),
+          );
+          expect(
+            tester
+                .widget<ToolbarProgressRing>(
+                  find.descendant(
+                    of: labelsKey,
+                    matching: find.byType(ToolbarProgressRing),
+                  ),
+                )
+                .accent,
+            ThemeData().colorScheme.primary,
+          );
+        });
 
         testWidgets('on the pale editing bar it takes the theme\'s marks', (
           tester,
@@ -528,6 +660,7 @@ void main() {
         'species',
         'info',
         'adjust_color',
+        'export_overlays',
         'reupload',
       ]);
 

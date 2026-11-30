@@ -11,6 +11,7 @@ import 'package:submersion/core/data/repositories/sync_repository.dart';
 import 'package:submersion/features/dive_log/data/services/hand_set_fields.dart';
 import 'package:submersion/features/dive_log/data/services/user_event_preservation.dart';
 import 'package:submersion/core/database/database.dart';
+import 'package:submersion/core/profile/surfacing_pressure.dart';
 import 'package:submersion/core/profile/tank_pressure_glitches.dart';
 import 'package:submersion/core/services/logger_service.dart';
 import 'package:submersion/core/services/sync/event_scope_tombstone.dart';
@@ -20,22 +21,24 @@ import 'package:submersion/features/dive_computer/data/services/libdc_dive_mode.
 import 'package:submersion/features/dive_computer/data/services/parsed_dive_start_time.dart';
 import 'package:submersion/features/dive_computer/data/services/reparse_batch_service.dart';
 import 'package:submersion/features/dive_computer/data/services/reparse_empty_parse.dart';
+import 'package:submersion/features/dive_computer/data/services/reparse_tank_pairing.dart';
 import 'package:submersion/features/dive_log/data/repositories/profile_series_repository.dart';
 import 'package:submersion/features/dive_log/data/repositories/safety_findings_repository.dart';
 import 'package:submersion/features/dive_log/data/repositories/tank_pressure_series_repository.dart';
 import 'package:submersion/features/dive_log/data/repositories/tank_source_links.dart';
-import 'package:submersion/features/dive_log/data/repositories/stored_tank_matching.dart';
 import 'package:submersion/features/dive_log/domain/codecs/deco_type.dart';
 import 'package:submersion/features/dive_log/domain/codecs/profile_sample.dart'
     as codec;
 import 'package:submersion/features/dive_log/domain/codecs/tank_pressure_series_codec.dart'
     show TankPressureSample;
 import 'package:submersion/features/dive_log/domain/services/bottom_time_calculator.dart';
+import 'package:submersion/features/dive_log/domain/services/hydrotank_role_upgrade.dart';
 import 'package:submersion/features/dive_log/domain/services/source_ownership.dart';
 import 'package:submersion/features/dive_log/domain/services/series_source_owner.dart';
 import 'package:submersion/features/dive_computer/data/services/parsed_tank_resolver.dart';
 import 'package:submersion/features/dive_computer/domain/entities/downloaded_dive.dart';
 import 'package:submersion/features/dive_computer/data/services/dive_parser.dart';
+import 'package:submersion/features/dive_computer/data/services/guessed_tank_role.dart';
 import 'package:submersion/features/dive_computer/data/services/transmitter_registry_matcher.dart';
 import 'package:submersion/features/dive_computer/data/services/unused_oc_gas_cleanup.dart';
 import 'package:submersion/features/dive_log/domain/services/tank_pressure_series.dart';
@@ -329,6 +332,7 @@ class ReparseService {
           : const <DownloadedTank>[];
       final rewritesTanks = resolvedTanks.isNotEmpty;
       final rewritesSwitches = rewritesTanks && !keepsSwitches;
+      var seriesStarts = const <String, double?>{};
 
       if (rewritesEvents) {
         // Tombstoned: a peer's import only upserts these, so a row removed
@@ -347,6 +351,13 @@ class ReparseService {
           );
         }
         if (rewritesTanks) {
+          // Read before the delete: the cylinders this source's pressure
+          // already sat on tell which one is the transmitter's (#5151).
+          seriesStarts = await _seriesStartsOf(
+            diveId,
+            sourceId: sourceRow.id,
+            computerId: computerId,
+          );
           await _tankSeries.deleteForDive(diveId);
         }
 
@@ -385,6 +396,7 @@ class ReparseService {
           parsed: parsed,
           switches: switches,
           switchedTankIds: switchedTankIds,
+          seriesStarts: seriesStarts,
         );
         // A tank this parse gained is new, with no source yet (v251, issue
         // #2716); a single-source dive's one source is it.
@@ -824,7 +836,9 @@ class ReparseService {
           ? Value(parsedStartMs)
           : const Value.absent(),
       exitTime: Value(exitTimeMs),
-      bottomTime: Value(bottomTimeSeconds ?? parsed.durationSeconds),
+      // Null when the samples give none, as a fresh download leaves it; the
+      // duration is the runtime, ascent and stops included (issue #5184).
+      bottomTime: Value(bottomTimeSeconds),
       // Only overwrite the dive's water temp when this parse produced one,
       // for the same reason as the GPS fields below: Value.absent() keeps a
       // temperature stamped by hand or by another source, while the
@@ -1037,6 +1051,7 @@ class ReparseService {
     aveloBuoyancy: s.aveloBuoyancy,
     aveloGasRemaining: s.aveloGasRemaining,
     computerRmv: s.computerRmv,
+    trim: s.trim,
   );
 
   Future<void> _insertEvents({
@@ -1116,6 +1131,27 @@ class ReparseService {
     });
   }
 
+  /// The cylinders of [diveId] carrying a pressure series of this source
+  /// (written by [sourceId], or, for a series from before sources were
+  /// recorded, by [computerId]), each with the first pressure of its
+  /// earliest series, or null when that series has no sample.
+  Future<Map<String, double?>> _seriesStartsOf(
+    String diveId, {
+    required String sourceId,
+    required String? computerId,
+  }) async {
+    final series = await _tankSeries.getSeriesForDive(diveId);
+    final starts = <String, double?>{};
+    for (final s in series) {
+      final ours =
+          s.sourceId == sourceId ||
+          (s.sourceId == null && s.computerId == computerId);
+      if (!ours || starts.containsKey(s.tankId)) continue;
+      starts[s.tankId] = s.samples.isEmpty ? null : s.samples.first.pressure;
+    }
+    return starts;
+  }
+
   /// Re-creates/updates dive_tanks from the parse's [resolvedTanks] and
   /// returns a map of tank index -> tank row id, used to attach tank pressure
   /// profiles.
@@ -1126,6 +1162,7 @@ class ReparseService {
     required pigeon.ParsedDive parsed,
     required List<GasSwitchEvent> switches,
     required Set<String> switchedTankIds,
+    required Map<String, double?> seriesStarts,
   }) async {
     final tankIdsByIndex = <int, String>{};
     // Get existing tanks
@@ -1144,11 +1181,25 @@ class ReparseService {
     );
 
     // Which existing row takes each parsed tank index (see
-    // [matchStoredTanks]): a row's source index wins, with the pre-v200
-    // fallback to its order.
-    final matches = matchStoredTanks(existingTanks, [
-      for (final tank in parsedTanks) tank.index,
-    ], computerId: computerId);
+    // [pairReparsedTanks]): a row's source index wins, with the pre-v200
+    // fallback to its order, corrected by the series this source wrote and
+    // then by start pressure where the order is ambiguous (issue #5151).
+    final matches = pairReparsedTanks(
+      stored: existingTanks,
+      parsed: [
+        for (final tank in parsedTanks)
+          (
+            index: tank.index,
+            startPressure: tank.startPressure,
+            o2Percent: tank.o2Percent,
+            hePercent: tank.hePercent,
+            transmitter:
+                tank.startPressure != null || tank.transmitterSerial != null,
+          ),
+      ],
+      computerId: computerId,
+      seriesStarts: seriesStarts,
+    );
     final matchedIds = {for (final row in matches.values) row.id};
 
     // The parse before the registry: whether a role came from the
@@ -1167,24 +1218,36 @@ class ReparseService {
     // has been registered since.
     //
     // An Avelo Hydrotank (issue #4657) the computer tagged replaces a stored
-    // back gas: before the Hydrotank role every Avelo import stored its
-    // Hydrotank as back gas, and nothing tells that default from a diver's
-    // choice. Any other stored role is the diver's and stays. A diver who
-    // sets the Hydrotank back to back gas sees it turned again by the next
-    // re-parse, a limit the design accepts: in Avelo mode the T1 cylinder is
-    // the Hydrotank.
-    final hydrotanks = {
-      for (final t in resolvedTanks)
-        if (t.role == TankRole.hydrotank.name) t.index,
+    // back gas, by the rule resync shares (see [upgradesToHydrotank]).
+    //
+    // A stored role that is only the importer's O2 guess for a gas this parse
+    // corrects follows the corrected gas (issue #5057): an older import gave
+    // a back-gas transmitter the deco gas, and its roles with it. A
+    // registered transmitter is left out: its stored role came from the
+    // diver's registry, even when it agrees with the O2 guess.
+    final computerRoles = {for (final t in resolvedTanks) t.index: t.role};
+    final parsedByIndex = {
+      for (final t in parsedTanks)
+        if (matcher.match(
+              serial: t.transmitterSerial,
+              computerId: computerId,
+              index: t.index,
+            ) ==
+            null)
+          t.index: t,
     };
     bool roleIsComputers(DiveTank existing, int index) =>
         TankRoleSource.fromName(existing.roleSource) ==
             TankRoleSource.transmitterName ||
         (existing.roleSource == null &&
             existing.tankRole == nameDerivedRoles[index]) ||
-        (existing.roleSource == null &&
-            existing.tankRole == TankRole.backGas.name &&
-            hydrotanks.contains(index));
+        upgradesToHydrotank(
+          storedRole: existing.tankRole,
+          storedRoleSource: existing.roleSource,
+          parsedRole: computerRoles[index],
+        ) ||
+        (parsedByIndex[index] != null &&
+            roleGuessedForCorrectedGas(existing, parsedByIndex[index]!));
 
     // With the diver's switch on, sort the stored rows of unused open-circuit
     // gases before the claim (issue #3668), judged against this parse rather
@@ -1469,6 +1532,9 @@ class ReparseService {
 
     // Backfill start/end pressure from the profile when the parsed tank summary
     // didn't provide explicit values.
+    final depths = [
+      for (final s in parsed.samples) (t: s.timeSeconds, depth: s.depthMeters),
+    ];
     for (final entry in pressuresByTank.entries) {
       final tankId = tankIdsByIndex[entry.key];
       if (tankId == null) continue;
@@ -1485,10 +1551,14 @@ class ReparseService {
       if (!needStart && !needEnd) continue;
 
       // Signal dropouts at either end of the series must not become the
-      // recorded pressure (#2441).
-      final endpoints = cleanSeriesEndpoints([
+      // recorded pressure (#2441), nor a valve closed on the surface after
+      // the dive (#5000), as on a download.
+      final readings = [
         for (final p in entry.value) (t: p.timestamp, bar: p.pressure),
-      ]);
+      ];
+      final endpoints = trimTankPressureAtSurfacing
+          ? seriesEndpointsAtSurfacing(readings, depths: depths)
+          : cleanSeriesEndpoints(readings);
       if (endpoints == null) continue;
       await (db.update(db.diveTanks)..where((t) => t.id.equals(tankId))).write(
         DiveTanksCompanion(

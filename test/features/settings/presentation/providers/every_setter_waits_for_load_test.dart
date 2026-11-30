@@ -17,6 +17,7 @@ import 'package:submersion/core/constants/list_view_mode.dart';
 import 'package:submersion/core/constants/map_style.dart';
 import 'package:submersion/core/constants/o2_cell_unit.dart';
 import 'package:submersion/core/constants/profile_metrics.dart';
+import 'package:submersion/core/constants/profile_zoom_mode.dart';
 import 'package:submersion/core/constants/units.dart';
 import 'package:submersion/core/deco/entities/cns_calculation_method.dart';
 import 'package:submersion/core/domain/visibility/visibility_scale.dart';
@@ -61,6 +62,7 @@ Future<void> _changeEverySetting(SettingsNotifier n) {
     n.resetProfileMetricColors(),
     n.resetDiveDetailSections(),
     n.resetSiteDetailSections(),
+    n.resetEquipmentDetailSections(),
     n.setTemperatureUnit(TemperatureUnit.fahrenheit),
     n.setPressureUnit(PressureUnit.psi),
     n.setVolumeUnit(VolumeUnit.cubicFeet),
@@ -69,6 +71,7 @@ Future<void> _changeEverySetting(SettingsNotifier n) {
     n.setGasModel(GasModel.values.last),
     n.setDefaultPlannerWaterType(PlannerWaterType.values.last),
     n.setDefaultCurrency(' eur '),
+    n.setPreferredCurrencyCodes(const ['BRL', 'EUR']),
     n.setVisibilityScale(
       preset: VisibilityScalePreset.values.last,
       excellentM: 30,
@@ -216,6 +219,9 @@ Future<void> _changeEverySetting(SettingsNotifier n) {
     n.setCardPhotoOverlayLight(0.2),
     n.setShowMapBackgroundOnSiteCards(!d.showMapBackgroundOnSiteCards),
     n.setShowCountryFlags(!d.showCountryFlags),
+    n.setShowDiveCountryFlags(!d.showDiveCountryFlags),
+    n.setShowBuddyCountryFlags(!d.showBuddyCountryFlags),
+    n.setShowTripCountryFlags(!d.showTripCountryFlags),
     n.setShowMaxDepthMarker(!d.showMaxDepthMarker),
     n.setPinProfileOnScroll(!d.pinProfileOnScroll),
     n.setShowPressureThresholdMarkers(!d.showPressureThresholdMarkers),
@@ -246,6 +252,7 @@ Future<void> _changeEverySetting(SettingsNotifier n) {
     n.setDefaultShowAveloBuoyancy(!d.defaultShowAveloBuoyancy),
     n.setDefaultShowAveloGasRemaining(!d.defaultShowAveloGasRemaining),
     n.setDefaultShowComputerRmv(!d.defaultShowComputerRmv),
+    n.setDefaultShowTrim(!d.defaultShowTrim),
     n.setDefaultShowEstimatedTankPressure(!d.defaultShowEstimatedTankPressure),
     n.setDefaultShowAscentRateLine(!d.defaultShowAscentRateLine),
     n.setNotificationsEnabled(false),
@@ -267,11 +274,13 @@ Future<void> _changeEverySetting(SettingsNotifier n) {
     ),
     n.setSiteDetailSections(d.siteDetailSections.reversed.toList()),
     n.setSiteDetailLayout(DiveDetailLayout.values.last),
+    n.setEquipmentDetailSections(d.equipmentDetailSections.reversed.toList()),
     n.setSiteDetailSectionExpanded(
       d.siteDetailSections.first.id,
       !d.siteDetailSections.first.expanded,
     ),
     n.setProfileMetricsFollowViewport(!d.profileMetricsFollowViewport),
+    n.setProfileZoomMode(ProfileZoomMode.timeOnly),
     n.setO2CellUnit(O2CellUnit.values.last),
     n.setCounterdiffusionShowAll(!d.counterdiffusionShowAll),
     n.setPerdixOverlayEnabled(!d.perdixOverlayEnabled),
@@ -363,9 +372,13 @@ void main() {
         'every_setter_waits_for_load_test.dart',
       ),
     ).readAsStringSync();
+    // Public futures that change no setting. reload() reads the stored
+    // settings again for a desktop pop-out's read-only notifier (#5078) and
+    // asserts it is one, so it has no place among the setters above.
+    const notSetters = {'reload'};
     final missing = [
       for (final name in setters)
-        if (!self.contains('n.$name(')) name,
+        if (!notSetters.contains(name) && !self.contains('n.$name(')) name,
     ];
     expect(
       missing,

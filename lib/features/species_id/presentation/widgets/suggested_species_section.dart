@@ -179,7 +179,6 @@ class SuggestedSpeciesSection extends ConsumerWidget {
               key: ValueKey('media_suggested_row_${s.top.candidate.gbifKey}'),
               item: item,
               suggestion: s,
-              percent: percent.format(s.score),
               enabled: !ended,
               sitting: sitting,
             ),
@@ -207,14 +206,12 @@ class _SuggestionRow extends ConsumerWidget {
     super.key,
     required this.item,
     required this.suggestion,
-    required this.percent,
     required this.enabled,
     required this.sitting,
   });
 
   final MediaItem item;
   final SpeciesSuggestion suggestion;
-  final String percent;
   final bool enabled;
   final EditSession<PhotoRecord> sitting;
 
@@ -269,8 +266,6 @@ class _SuggestionRow extends ConsumerWidget {
               ],
             ),
           ),
-          Text(percent, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(width: 4),
           TextButton(
             key: ValueKey('media_suggested_add_$key'),
             onPressed: enabled
@@ -330,9 +325,6 @@ class SuggestionCropView extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final percent = NumberFormat.percentPattern(
-      Localizations.localeOf(context).toString(),
-    );
     final ended = sitting.isDisposed;
     return ListView(
       shrinkWrap: true,
@@ -374,33 +366,32 @@ class SuggestionCropView extends ConsumerWidget {
                 ),
               ],
             ),
+            // A fixed width, so a long translation of Add cannot squeeze
+            // the species name (issue #2717).
             trailing: SizedBox(
               width: 120,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  Text(percent.format(alternative.score)),
-                  TextButton(
-                    onPressed: ended
-                        ? null
-                        : () {
-                            // Started before the pop: it reads what it
-                            // needs at once, and outlives this view.
-                            unawaited(
-                              addSuggestedSpecies(
-                                context,
-                                ref,
-                                item,
-                                [alternative.candidate],
-                                sitting,
-                                claimTrackId: trackId,
-                              ),
-                            );
-                            Navigator.of(context).pop();
-                          },
-                    child: Text(l10n.media_species_add),
-                  ),
-                ],
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton(
+                  onPressed: ended
+                      ? null
+                      : () {
+                          // Started before the pop: it reads what it
+                          // needs at once, and outlives this view.
+                          unawaited(
+                            addSuggestedSpecies(
+                              context,
+                              ref,
+                              item,
+                              [alternative.candidate],
+                              sitting,
+                              claimTrackId: trackId,
+                            ),
+                          );
+                          Navigator.of(context).pop();
+                        },
+                  child: Text(l10n.media_species_add),
+                ),
               ),
             ),
           ),
@@ -474,9 +465,15 @@ class IdentificationCrop extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final crop = ref
-        .watch(identificationCropProvider((mediaId, identificationId)))
-        .value;
+    final read = ref.watch(
+      identificationCropProvider((mediaId, identificationId)),
+    );
+    // Still being read: the placeholder's background and size, never "not
+    // on this device" for a crop that is about to show (issue #5024).
+    if (read.isLoading && !read.hasValue) {
+      return _Placeholder(showReason: showReason, loading: true);
+    }
+    final crop = read.value;
     final placeholder = _Placeholder(showReason: showReason);
     return switch (crop) {
       null => placeholder,
@@ -495,9 +492,12 @@ class IdentificationCrop extends ConsumerWidget {
 }
 
 class _Placeholder extends StatelessWidget {
-  const _Placeholder({required this.showReason});
+  const _Placeholder({required this.showReason, this.loading = false});
 
   final bool showReason;
+
+  /// The crop is still being read: the same size, with nothing said yet.
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -505,24 +505,31 @@ class _Placeholder extends StatelessWidget {
     return ColoredBox(
       color: scheme.surfaceContainerHighest,
       child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.image_not_supported_outlined,
-                color: scheme.onSurfaceVariant,
-              ),
-              if (showReason) ...[
-                const SizedBox(height: 8),
-                Text(
-                  context.l10n.media_species_cropUnavailable,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: scheme.onSurfaceVariant),
+        child: Visibility(
+          // Kept to size while loading, but neither seen nor read out.
+          visible: !loading,
+          maintainSize: true,
+          maintainAnimation: true,
+          maintainState: true,
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.image_not_supported_outlined,
+                  color: scheme.onSurfaceVariant,
                 ),
+                if (showReason) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    context.l10n.media_species_cropUnavailable,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

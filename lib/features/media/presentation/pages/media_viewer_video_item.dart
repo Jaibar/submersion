@@ -54,7 +54,11 @@ class _VideoItem extends ConsumerStatefulWidget {
   /// outside fullscreen; the fish labels keep above it (issue #4762).
   final double controlsInset;
 
+  /// The species the viewer follows (issue #5084), marked on the bar.
+  final String? focusSpeciesId;
+
   const _VideoItem({
+    super.key,
     required this.item,
     required this.isCurrent,
     required this.showOverlay,
@@ -67,6 +71,7 @@ class _VideoItem extends ConsumerStatefulWidget {
     this.identificationsEditable = true,
     this.hideIdentifications = false,
     this.controlsInset = 0,
+    this.focusSpeciesId,
   });
 
   @override
@@ -188,6 +193,16 @@ class _VideoItemState extends ConsumerState<_VideoItem> {
     return KeyEventResult.ignored;
   }
 
+  /// Switches this video to its original file: the player is let go and
+  /// reopened from the original, which [resolvedFilePathProvider] fetches
+  /// once the choice is set. The viewer's loading state covers the download.
+  void _playOriginal() {
+    ref.read(playVideoOriginalProvider(widget.item.id).notifier).state = true;
+    _release();
+    setState(() {});
+    _initializeVideo();
+  }
+
   Future<void> _initializeVideo() async {
     final generation = ++_loadGeneration;
     // Gone, or swiped away and released while this load was in flight.
@@ -270,6 +285,10 @@ class _VideoItemState extends ConsumerState<_VideoItem> {
       });
       return;
     }
+    // A place the diver chose by hand carries over, so the fresh player is
+    // not taken for a new open and moved to a sighting (issue #5084).
+    final previous = _controller;
+    if (previous != null && diverMoved(previous)) markDiverMoved(next);
     setState(() => _controller = next);
     // It took the viewer's sound when it opened; a toggle since, while it
     // seeked and resumed, reached only the failed player.
@@ -302,6 +321,9 @@ class _VideoItemState extends ConsumerState<_VideoItem> {
       if (wasPlaying) {
         controller.pause();
       } else {
+        // Playing is the diver's choice too: a sighting lookup that lands
+        // after a quick play and pause leaves the video there (#5084).
+        markDiverMoved(controller);
         controller.play();
       }
     });
@@ -329,6 +351,14 @@ class _VideoItemState extends ConsumerState<_VideoItem> {
 
   @override
   Widget build(BuildContext context) {
+    // Watched on every build, not only where the button shows: this page is
+    // what keeps the choice alive while the overlay is hidden, tag mode is
+    // on, or the page sits next to the current one (the viewer's galleries
+    // keep a neighbour built with allowImplicitScrolling). Paged further
+    // away, the page is disposed and the conversion plays again.
+    final playingOriginal = ref.watch(
+      playVideoOriginalProvider(widget.item.id),
+    );
     final resolved = _resolvedFor;
     if (widget.isCurrent && resolved != null) {
       ref.listen(videoPlaybackProvider(resolved), (_, _) {});
@@ -490,6 +520,26 @@ class _VideoItemState extends ConsumerState<_VideoItem> {
                     ),
             ),
 
+          // A shared album's video plays its smaller conversion; the
+          // original is one tap away. Gone once chosen, and in tag mode.
+          if (widget.isCurrent &&
+              (!widget.fullscreen || widget.showOverlay) &&
+              !widget.people.active &&
+              hasPlayableOriginal(widget.item) &&
+              !playingOriginal)
+            // Below the viewer's top bar (close, lock, info, share), which
+            // draws over this page.
+            Positioned(
+              top: MediaQuery.paddingOf(context).top + kToolbarHeight + 16,
+              right: 16,
+              child: FilledButton.tonalIcon(
+                key: const Key('videoPlayOriginal'),
+                icon: const Icon(Icons.high_quality_outlined),
+                label: Text(context.l10n.media_viewer_playOriginal),
+                onPressed: _playOriginal,
+              ),
+            ),
+
           // Fullscreen's controls bar, at the bottom edge.
           if (showBar)
             Positioned(
@@ -500,6 +550,7 @@ class _VideoItemState extends ConsumerState<_VideoItem> {
                 controller: controller,
                 mediaId: widget.item.id,
                 audio: widget.audio,
+                speciesId: widget.focusSpeciesId,
                 // The controls hide 3 s after a reveal: hold them up while
                 // scrubbing or under the mouse, so the bar is not pulled from
                 // under the pointer, then restart the clock only if the video

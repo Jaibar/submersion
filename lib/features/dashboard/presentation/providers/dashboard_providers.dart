@@ -2,6 +2,7 @@ import 'package:clock/clock.dart';
 
 import 'package:submersion/core/utils/local_day_changes.dart';
 import 'package:submersion/core/providers/provider.dart';
+import 'package:submersion/core/services/logger_service.dart';
 
 import 'package:submersion/features/dive_log/data/repositories/dive_repository_impl.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
@@ -30,9 +31,13 @@ final recentDivesProvider = FutureProvider<List<Dive>>((ref) async {
   ref.invalidateSelfWhen(repository.watchDivesChangesWithBuddyLinks());
 
   final currentDiverId = ref.watch(currentDiverIdProvider);
+  // Dives that happened: a plan can be dated months ahead (issue #5166),
+  // and would be the newest dive, the latest profile and a negative count
+  // of days since the last dive.
   final summaries = await repository.getDiveSummaries(
     diverId: currentDiverId,
     limit: 3,
+    loggedOnly: true,
   );
   return _diveRowsInOrder(repository, [
     for (final summary in summaries) summary.id,
@@ -101,9 +106,11 @@ final recentSitesProvider = FutureProvider<List<RecentSitePin>>((ref) async {
   final repository = ref.watch(diveRepositoryProvider);
   ref.invalidateSelfWhen(repository.watchDivesChanges());
   final currentDiverId = ref.watch(currentDiverIdProvider);
+  // A plan's site is not one the diver has been to yet (issue #5166).
   final summaries = await repository.getDiveSummaries(
     diverId: currentDiverId,
     limit: 10,
+    loggedOnly: true,
   );
   final seen = <String>{};
   final pins = <RecentSitePin>[];
@@ -170,4 +177,30 @@ final onThisDayProvider = FutureProvider<List<Dive>>((ref) async {
   );
   // The card shows year, site or name, depth and runtime: row values.
   return _diveRowsInOrder(repository, ids);
+});
+
+const _countriesLog = LoggerService('HomeCountriesVisited');
+
+/// How many countries the diver has dived in, for the welcome banner's
+/// desktop stats (issue #5003), or null when the query fails: the banner
+/// then leaves the count out rather than showing an error. Counts every row
+/// (a null limit), so the ranking's default of 10 never caps it.
+final homeCountriesVisitedProvider = FutureProvider<int?>((ref) async {
+  final repository = ref.watch(insightsRepositoryProvider);
+  ref.invalidateSelfWhen(repository.watchInsightsChanges());
+  final diverId = ref.watch(currentDiverIdProvider);
+  try {
+    final countries = await repository.getCountriesVisited(
+      diverId: diverId,
+      limit: null,
+    );
+    return countries.length;
+  } catch (e, stackTrace) {
+    _countriesLog.error(
+      'Failed to count the countries visited',
+      error: e,
+      stackTrace: stackTrace,
+    );
+    return null;
+  }
 });

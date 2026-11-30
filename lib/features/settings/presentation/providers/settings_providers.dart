@@ -9,6 +9,7 @@ import 'package:submersion/core/constants/card_color.dart';
 import 'package:submersion/core/constants/dive_detail_layout.dart';
 import 'package:submersion/core/constants/dive_detail_sections.dart';
 import 'package:submersion/core/constants/first_day_of_week.dart';
+import 'package:submersion/core/constants/equipment_detail_sections.dart';
 import 'package:submersion/core/constants/list_view_mode.dart';
 import 'package:submersion/core/constants/map_style.dart';
 import 'package:submersion/core/constants/o2_cell_unit.dart';
@@ -16,6 +17,7 @@ import 'package:submersion/core/constants/site_detail_sections.dart';
 import 'package:submersion/core/constants/place_name_language.dart';
 import 'package:submersion/core/domain/visibility/visibility_scale.dart';
 import 'package:submersion/core/utils/coordinates/coordinate_format.dart';
+import 'package:submersion/core/utils/currency.dart';
 import 'package:submersion/core/utils/log_failure.dart';
 import 'package:submersion/core/utils/unit_formatter_settings.dart';
 import 'package:submersion/features/dive_sites/domain/matching/site_match_sensitivity.dart';
@@ -25,6 +27,7 @@ import 'package:submersion/core/theme/app_theme_registry.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:submersion/core/constants/profile_metrics.dart';
+import 'package:submersion/core/constants/profile_zoom_mode.dart';
 import 'package:submersion/features/dive_log/domain/entities/safety_finding.dart';
 import 'package:submersion/features/dive_types/domain/favourite_dive_types.dart';
 import 'package:submersion/features/equipment/domain/entities/equipment_finding.dart';
@@ -82,6 +85,13 @@ class SettingsKeys {
   static const String healthReviewAnnounced = 'health_review_announced';
   // Device-local: remind about drafts left waiting for a download.
   static const String draftDownloadReminder = 'draft_download_reminder';
+  // Firmware update checks (issue #5104), device-local: whether this device
+  // reads the public firmware catalogue, whether it notifies, and which
+  // item and version pairs it has already notified (`<itemId>|<version>`).
+  static const String firmwareChecksEnabled = 'firmware_checks_enabled';
+  static const String firmwareNotificationsEnabled =
+      'firmware_notifications_enabled';
+  static const String firmwareNotifiedPairs = 'firmware_notified_pairs';
   static const String depthUnit = 'depth_unit';
   static const String temperatureUnit = 'temperature_unit';
   static const String pressureUnit = 'pressure_unit';
@@ -91,6 +101,10 @@ class SettingsKeys {
   static const String unitPreset = 'unit_preset';
   static const String themeMode = 'theme_mode';
   static const String displayZoom = 'display_zoom';
+
+  // Whether this device downloads newer equipment catalogue releases
+  // (issue #5118). Device-local; default on.
+  static const String equipmentCatalogueUpdates = 'equipment_catalogue_updates';
 
   /// Device-local: whether media grids draw a provenance badge on every
   /// thumbnail. Health badges are not covered by it.
@@ -120,6 +134,10 @@ class SettingsKeys {
   /// Device-local: how sure the app must be before it names a fish, a
   /// naming level's id (issue #4721).
   static const String marineLifeNamingLevel = 'species_id_naming_level';
+
+  /// Device-local: the most animals one photo or video frame yields, in
+  /// place of the model's own (issue #5179). Unset reads as the model's.
+  static const String speciesIdBoxLimit = 'species_id_box_limit';
 
   /// What the viewer draws over photos and videos for the animals found
   /// (issue #4825): names, allLife or off. Unset reads as names.
@@ -185,11 +203,16 @@ class SettingsKeys {
   static const String homePanelOrder = 'home_panel_order';
   static const String hiddenHomePanels = 'hidden_home_panels';
   static const String hiddenHomeKeyNumbers = 'hidden_home_key_numbers';
+  static const String homeQuickActionsPlaced = 'home_quick_actions_placed';
 
   // Whether profile-chart metric overlays follow the visible depth window
   // when zoomed. Per-diver since v262; see [pscrRatio].
   static const String profileMetricsFollowViewport =
       'profile_metrics_follow_viewport';
+
+  // Whether the profile chart zooms time alone (issue #5069). Per-diver
+  // since v389, stored and adopted like [profileMetricsFollowViewport].
+  static const String profileZoomTimeOnly = 'profile_zoom_time_only';
 
   // Which unit the O2 cell traces are drawn in when a dive carries both
   // (device-local, a viewing preference stored directly in
@@ -205,6 +228,19 @@ class SettingsKeys {
   static const String perdixOverlayEnabled = 'perdix_overlay_enabled';
   static const String perdixOverlayX = 'perdix_overlay_x';
   static const String perdixOverlayY = 'perdix_overlay_y';
+
+  // The Export with overlays sheet's choices (issue #5143), device-local
+  // like the Perdix keys. The face position is its own: the viewer's seeds
+  // it the first time only.
+  static const String overlayExportFace = 'overlay_export_face';
+  static const String overlayExportProfile = 'overlay_export_profile';
+  static const String overlayExportSpecies = 'overlay_export_species';
+  static const String overlayExportSize = 'overlay_export_size';
+  static const String overlayExportResolution = 'overlay_export_resolution';
+  static const String overlayExportFaceX = 'overlay_export_face_x';
+  static const String overlayExportFaceY = 'overlay_export_face_y';
+  static const String overlayExportProfileX = 'overlay_export_profile_x';
+  static const String overlayExportProfileY = 'overlay_export_profile_y';
 
   // Seascape terrain appearance as one JSON blob. Since v151 the diver's
   // settings row is the source of truth (so it syncs); this pref is only
@@ -253,6 +289,10 @@ class AppSettings implements UnitFormatterSettings {
   /// (e.g. equipment purchase price).
   @override
   final String defaultCurrency;
+
+  /// The currencies listed first in every currency picker, in the diver's
+  /// order (issue #4997). The full ISO 4217 catalog follows them.
+  final List<String> preferredCurrencyCodes;
 
   /// Per-diver calibration deciding which measured visibility distances read
   /// as excellent/good/moderate/poor.
@@ -376,6 +416,11 @@ class AppSettings implements UnitFormatterSettings {
 
   /// CCR default high setpoint in bar, the one held at depth.
   final double ccrSetpointHigh;
+
+  /// Depth in meters at which a CCR plan switches from the low to the high
+  /// setpoint, unless the plan sets its own or turns the switch off (issue
+  /// #3793).
+  final double ccrSetpointSwitchDepth;
 
   /// ppO2 a CCR diluent may reach on a flush, which sets its MOD.
   @override
@@ -593,8 +638,18 @@ class AppSettings implements UnitFormatterSettings {
   /// Show dive site map as background on site cards in the site list
   final bool showMapBackgroundOnSiteCards;
 
-  /// A small flag beside site locations and trips (issue #4426).
+  /// A small flag beside site locations (issue #4426): the Sites switch
+  /// since issue #5001, which gave dives, buddies and trips their own.
   final bool showCountryFlags;
+
+  /// A flag beside each dive's site location (issue #5001).
+  final bool showDiveCountryFlags;
+
+  /// A flag badge on each buddy's photo (issue #5001).
+  final bool showBuddyCountryFlags;
+
+  /// The flags of each trip's countries (issue #5001).
+  final bool showTripCountryFlags;
 
   // Dive profile marker settings
   /// Show max depth marker on dive profile chart
@@ -687,6 +742,10 @@ class AppSettings implements UnitFormatterSettings {
   final bool defaultShowAveloBuoyancy;
   final bool defaultShowAveloGasRemaining;
   final bool defaultShowComputerRmv;
+
+  /// Default visibility of the trim line on the dive profile, the angle a
+  /// computer such as the Halcyon Symbios logs (issue #5098).
+  final bool defaultShowTrim;
 
   /// The dive types this diver starred, listed first in the dive type
   /// pickers (issue #4413). Ids that match no type are ignored.
@@ -799,6 +858,9 @@ class AppSettings implements UnitFormatterSettings {
   /// How the Site Details page arranges the cards it shows.
   final DiveDetailLayout siteDetailLayout;
 
+  /// Ordered list of the gear item page's card visibility (issue #4975).
+  final List<EquipmentDetailSectionConfig> equipmentDetailSections;
+
   /// Home dashboard gauge-strip chip types the user has hidden.
   /// Ids are [HomeChipType.name] values; empty means all chips shown.
   /// Device-local, not per-diver.
@@ -820,11 +882,29 @@ class AppSettings implements UnitFormatterSettings {
   /// the default set. Device-local, not per-diver.
   final Set<String>? hiddenHomeKeyNumbers;
 
+  /// Whether a saved Home layout already reflects Quick Actions being
+  /// Home's way to its actions (the + menu is gone). Until then Home shows
+  /// the card at the top right of a saved layout; saving any layout sets it,
+  /// so a diver who hides the card keeps it hidden. Device-local.
+  final bool homeQuickActionsPlaced;
+
   /// Whether the dive profile chart's secondary-axis metric overlays (NDL,
   /// ppO2, GF, ...) follow the visible depth window when zoomed instead of
   /// magnifying with the depth axis and scrolling out of view. Per-diver
   /// (synced) since v262. See MetricBand.
   final bool profileMetricsFollowViewport;
+
+  /// Whether zooming the dive profile chart scales the time axis alone,
+  /// keeping the whole depth range (issue #5069). Wins over
+  /// [profileMetricsFollowViewport], which it pairs with as one Zoom choice.
+  /// Per-diver (synced) since v389.
+  final bool profileZoomTimeOnly;
+
+  /// The Zoom choice the two flags above stand for.
+  ProfileZoomMode get profileZoomMode => ProfileZoomMode.fromFlags(
+    timeOnly: profileZoomTimeOnly,
+    followViewport: profileMetricsFollowViewport,
+  );
 
   /// Unit for the per-cell O2 traces on dives that log both a calibrated ppO2
   /// and the raw cell output. The two are the same measurement one calibration
@@ -872,6 +952,7 @@ class AppSettings implements UnitFormatterSettings {
     this.gasModel = GasModel.real,
     this.defaultPlannerWaterType = PlannerWaterType.salt,
     this.defaultCurrency = 'USD',
+    this.preferredCurrencyCodes = kDefaultPreferredCurrencyCodes,
     this.visibilityScalePreset = VisibilityScalePreset.tropical,
     this.visibilityScaleExcellentM,
     this.visibilityScaleGoodM,
@@ -907,6 +988,7 @@ class AppSettings implements UnitFormatterSettings {
     this.maxO2DepthMeters = 6.0,
     this.ccrSetpointLow = 0.7,
     this.ccrSetpointHigh = 1.3,
+    this.ccrSetpointSwitchDepth = 10.0,
     this.ccrDiluentModPpO2 = 1.6,
     this.cnsWarningThreshold = 80,
     this.ascentRateWarning = 9.0,
@@ -973,6 +1055,9 @@ class AppSettings implements UnitFormatterSettings {
     this.cardPhotoOverlayLight = 0.6,
     this.showMapBackgroundOnSiteCards = false,
     this.showCountryFlags = true,
+    this.showDiveCountryFlags = true,
+    this.showBuddyCountryFlags = true,
+    this.showTripCountryFlags = true,
     // Dive profile marker defaults
     this.showMaxDepthMarker = true,
     this.showPressureThresholdMarkers = false,
@@ -1005,6 +1090,7 @@ class AppSettings implements UnitFormatterSettings {
     this.defaultShowAveloBuoyancy = false,
     this.defaultShowAveloGasRemaining = false,
     this.defaultShowComputerRmv = false,
+    this.defaultShowTrim = false,
     this.favouriteDiveTypeIds = const {},
     this.defaultShowEstimatedTankPressure = true,
     this.defaultShowAscentRateLine = false,
@@ -1056,12 +1142,15 @@ class AppSettings implements UnitFormatterSettings {
     this.diveDetailLayout = DiveDetailLayout.detailed,
     this.siteDetailSections = SiteDetailSectionConfig.defaultSections,
     this.siteDetailLayout = DiveDetailLayout.detailed,
+    this.equipmentDetailSections = EquipmentDetailSectionConfig.defaultSections,
     this.hiddenHomeChips = const <String>{},
     this.hiddenHomeCards = const <String>{},
     this.homePanelOrder,
     this.hiddenHomePanels,
     this.hiddenHomeKeyNumbers,
+    this.homeQuickActionsPlaced = false,
     this.profileMetricsFollowViewport = false,
+    this.profileZoomTimeOnly = false,
     this.o2CellUnit = O2CellUnit.ppO2,
     this.counterdiffusionShowAll = false,
     this.perdixOverlayEnabled = false,
@@ -1119,6 +1208,7 @@ class AppSettings implements UnitFormatterSettings {
     GasModel? gasModel,
     PlannerWaterType? defaultPlannerWaterType,
     String? defaultCurrency,
+    List<String>? preferredCurrencyCodes,
     VisibilityScalePreset? visibilityScalePreset,
     double? visibilityScaleExcellentM,
     double? visibilityScaleGoodM,
@@ -1154,6 +1244,7 @@ class AppSettings implements UnitFormatterSettings {
     double? maxO2DepthMeters,
     double? ccrSetpointLow,
     double? ccrSetpointHigh,
+    double? ccrSetpointSwitchDepth,
     double? ccrDiluentModPpO2,
     int? cnsWarningThreshold,
     double? ascentRateWarning,
@@ -1221,6 +1312,9 @@ class AppSettings implements UnitFormatterSettings {
     double? cardPhotoOverlayLight,
     bool? showMapBackgroundOnSiteCards,
     bool? showCountryFlags,
+    bool? showDiveCountryFlags,
+    bool? showBuddyCountryFlags,
+    bool? showTripCountryFlags,
     bool? showMaxDepthMarker,
     bool? showPressureThresholdMarkers,
     bool? pinProfileOnScroll,
@@ -1251,6 +1345,7 @@ class AppSettings implements UnitFormatterSettings {
     bool? defaultShowAveloBuoyancy,
     bool? defaultShowAveloGasRemaining,
     bool? defaultShowComputerRmv,
+    bool? defaultShowTrim,
     Set<String>? favouriteDiveTypeIds,
     bool? defaultShowEstimatedTankPressure,
     bool? defaultShowAscentRateLine,
@@ -1307,12 +1402,16 @@ class AppSettings implements UnitFormatterSettings {
     List<SiteDetailSectionConfig>? siteDetailSections,
     bool clearSiteDetailSections = false,
     DiveDetailLayout? siteDetailLayout,
+    List<EquipmentDetailSectionConfig>? equipmentDetailSections,
+    bool clearEquipmentDetailSections = false,
     Set<String>? hiddenHomeChips,
     Set<String>? hiddenHomeCards,
     List<String>? homePanelOrder,
     Set<String>? hiddenHomePanels,
     Set<String>? hiddenHomeKeyNumbers,
+    bool? homeQuickActionsPlaced,
     bool? profileMetricsFollowViewport,
+    bool? profileZoomTimeOnly,
     O2CellUnit? o2CellUnit,
     bool? counterdiffusionShowAll,
     bool? perdixOverlayEnabled,
@@ -1336,6 +1435,8 @@ class AppSettings implements UnitFormatterSettings {
       defaultPlannerWaterType:
           defaultPlannerWaterType ?? this.defaultPlannerWaterType,
       defaultCurrency: defaultCurrency ?? this.defaultCurrency,
+      preferredCurrencyCodes:
+          preferredCurrencyCodes ?? this.preferredCurrencyCodes,
       visibilityScalePreset:
           visibilityScalePreset ?? this.visibilityScalePreset,
       visibilityScaleExcellentM:
@@ -1376,6 +1477,8 @@ class AppSettings implements UnitFormatterSettings {
       maxO2DepthMeters: maxO2DepthMeters ?? this.maxO2DepthMeters,
       ccrSetpointLow: ccrSetpointLow ?? this.ccrSetpointLow,
       ccrSetpointHigh: ccrSetpointHigh ?? this.ccrSetpointHigh,
+      ccrSetpointSwitchDepth:
+          ccrSetpointSwitchDepth ?? this.ccrSetpointSwitchDepth,
       ccrDiluentModPpO2: ccrDiluentModPpO2 ?? this.ccrDiluentModPpO2,
       cnsWarningThreshold: cnsWarningThreshold ?? this.cnsWarningThreshold,
       ascentRateWarning: ascentRateWarning ?? this.ascentRateWarning,
@@ -1464,6 +1567,10 @@ class AppSettings implements UnitFormatterSettings {
       showMapBackgroundOnSiteCards:
           showMapBackgroundOnSiteCards ?? this.showMapBackgroundOnSiteCards,
       showCountryFlags: showCountryFlags ?? this.showCountryFlags,
+      showDiveCountryFlags: showDiveCountryFlags ?? this.showDiveCountryFlags,
+      showBuddyCountryFlags:
+          showBuddyCountryFlags ?? this.showBuddyCountryFlags,
+      showTripCountryFlags: showTripCountryFlags ?? this.showTripCountryFlags,
       showMaxDepthMarker: showMaxDepthMarker ?? this.showMaxDepthMarker,
       showPressureThresholdMarkers:
           showPressureThresholdMarkers ?? this.showPressureThresholdMarkers,
@@ -1506,6 +1613,7 @@ class AppSettings implements UnitFormatterSettings {
           defaultShowAveloGasRemaining ?? this.defaultShowAveloGasRemaining,
       defaultShowComputerRmv:
           defaultShowComputerRmv ?? this.defaultShowComputerRmv,
+      defaultShowTrim: defaultShowTrim ?? this.defaultShowTrim,
       favouriteDiveTypeIds: favouriteDiveTypeIds ?? this.favouriteDiveTypeIds,
       defaultShowEstimatedTankPressure:
           defaultShowEstimatedTankPressure ??
@@ -1592,13 +1700,19 @@ class AppSettings implements UnitFormatterSettings {
           ? SiteDetailSectionConfig.defaultSections
           : (siteDetailSections ?? this.siteDetailSections),
       siteDetailLayout: siteDetailLayout ?? this.siteDetailLayout,
+      equipmentDetailSections: clearEquipmentDetailSections
+          ? EquipmentDetailSectionConfig.defaultSections
+          : (equipmentDetailSections ?? this.equipmentDetailSections),
       hiddenHomeChips: hiddenHomeChips ?? this.hiddenHomeChips,
       hiddenHomeCards: hiddenHomeCards ?? this.hiddenHomeCards,
       homePanelOrder: homePanelOrder ?? this.homePanelOrder,
       hiddenHomePanels: hiddenHomePanels ?? this.hiddenHomePanels,
       hiddenHomeKeyNumbers: hiddenHomeKeyNumbers ?? this.hiddenHomeKeyNumbers,
+      homeQuickActionsPlaced:
+          homeQuickActionsPlaced ?? this.homeQuickActionsPlaced,
       profileMetricsFollowViewport:
           profileMetricsFollowViewport ?? this.profileMetricsFollowViewport,
+      profileZoomTimeOnly: profileZoomTimeOnly ?? this.profileZoomTimeOnly,
       o2CellUnit: o2CellUnit ?? this.o2CellUnit,
       counterdiffusionShowAll:
           counterdiffusionShowAll ?? this.counterdiffusionShowAll,
@@ -1668,6 +1782,17 @@ final navAlwaysHideLabelsDesktopProvider = FutureProvider<bool>((ref) async {
   ref.invalidateSelfWhen(repo.watchSettingsChanges());
   return repo.getNavAlwaysHideLabelsDesktop();
 });
+
+/// The device-local settings the dive profile draws with, as the prefs that
+/// store them. The one encoding: [SettingsNotifier] saves them through it,
+/// and a desktop pop-out (issue #5078) is sent them through it.
+Map<String, Object> profileDevicePrefs(AppSettings s) => {
+  SettingsKeys.o2CellUnit: s.o2CellUnit.name,
+  SettingsKeys.counterdiffusionShowAll: s.counterdiffusionShowAll,
+  SettingsKeys.perdixOverlayEnabled: s.perdixOverlayEnabled,
+  SettingsKeys.perdixOverlayX: ?s.perdixOverlayX,
+  SettingsKeys.perdixOverlayY: ?s.perdixOverlayY,
+};
 
 /// Settings notifier that persists to database per-diver
 class SettingsNotifier extends StateNotifier<AppSettings> {
@@ -1782,14 +1907,43 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     this._ref, {
     required AppSettings settings,
     required String? diverId,
-  }) : super(settings) {
+  }) : _readOnly = false,
+       super(settings) {
     _validatedDiverId = diverId;
     _persisted = diverId == null ? null : settings;
     _initialLoad = Future<void>.value();
     _currentLoad = _initialLoad;
   }
 
-  SettingsNotifier(this._repository, this._ref) : super(const AppSettings()) {
+  SettingsNotifier(this._repository, this._ref)
+    : _readOnly = false,
+      super(const AppSettings()) {
+    _start();
+  }
+
+  /// Settings that are read and never written: a desktop pop-out window's
+  /// view of the main window's (issue #5078). It loads the diver's row and
+  /// this device's prefs as [SettingsNotifier] does, but creates no row,
+  /// adopts nothing into one, writes no prefs, schedules no notifications,
+  /// and its setters change [state] without saving it.
+  SettingsNotifier.readOnly(this._repository, this._ref)
+    : _readOnly = true,
+      super(const AppSettings()) {
+    _start();
+  }
+
+  final bool _readOnly;
+
+  /// Reads the diver's row and this device's prefs again, keeping [state]
+  /// until the fresh load lands. For a desktop pop-out window (issue #5078)
+  /// whose in-memory prefs the main window just replaced: a new notifier
+  /// would start from the defaults and flash them.
+  Future<void> reload() {
+    assert(_readOnly, 'Only a read-only notifier reloads on request');
+    return _startLoad();
+  }
+
+  void _start() {
     logFailure(_startLoad(), SettingsNotifier, 'load diver settings');
     // Not the first load itself: a diver-id change while it is out (the
     // active id realigned after a restore, say) supersedes it, and it then
@@ -1866,6 +2020,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     homePanelOrder: state.homePanelOrder,
     hiddenHomePanels: state.hiddenHomePanels,
     hiddenHomeKeyNumbers: state.hiddenHomeKeyNumbers,
+    homeQuickActionsPlaced: state.homeQuickActionsPlaced,
     o2CellUnit: state.o2CellUnit,
     counterdiffusionShowAll: state.counterdiffusionShowAll,
     perdixOverlayEnabled: state.perdixOverlayEnabled,
@@ -1935,6 +2090,12 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     final hiddenHomeKeyNumbers = readList(
       SettingsKeys.hiddenHomeKeyNumbers,
     )?.toSet();
+    final homeQuickActionsPlaced = switch (prefs.get(
+      SettingsKeys.homeQuickActionsPlaced,
+    )) {
+      final bool placed => placed,
+      _ => false,
+    };
     // Since v262 the pSCR ratio and "metrics follow viewport" are per-diver
     // (synced, issue #2948). These prefs are the store while no diver
     // exists, and the value a diver row that has never held one adopts.
@@ -1942,6 +2103,8 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     final followViewportPref = prefs.getBool(
       SettingsKeys.profileMetricsFollowViewport,
     );
+    // The Time only zoom choice (v389, issue #5069) follows the same rule.
+    final zoomTimeOnlyPref = prefs.getBool(SettingsKeys.profileZoomTimeOnly);
     final o2CellUnit = O2CellUnit.values.firstWhere(
       (u) => u.name == prefs.getString(SettingsKeys.o2CellUnit),
       orElse: () => O2CellUnit.ppO2,
@@ -1969,8 +2132,10 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         homePanelOrder: homePanelOrder,
         hiddenHomePanels: hiddenHomePanels,
         hiddenHomeKeyNumbers: hiddenHomeKeyNumbers,
+        homeQuickActionsPlaced: homeQuickActionsPlaced,
         pscrRatio: pscrRatioPref ?? 100.0,
         profileMetricsFollowViewport: followViewportPref ?? false,
+        profileZoomTimeOnly: zoomTimeOnlyPref ?? false,
         o2CellUnit: o2CellUnit,
         counterdiffusionShowAll: counterdiffusionShowAll,
         perdixOverlayEnabled: perdixOverlayEnabled,
@@ -1980,7 +2145,30 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       );
       _prefsAreStore = true;
       _landedGeneration = generation;
-      await _writeCachedTheme(prefs);
+      if (!_readOnly) await _writeCachedTheme(prefs);
+      return;
+    }
+
+    if (_readOnly) {
+      // Read the row as it is: no adoption, no creation, no pref retired.
+      final settings =
+          await _repository.getSettingsForDiver(diverId) ?? const AppSettings();
+      if (!_isCurrentLoad(generation)) return;
+      _replaceBase(settings);
+      state = settings.copyWith(
+        hiddenHomeChips: hiddenHomeChips,
+        hiddenHomeCards: hiddenHomeCards,
+        homePanelOrder: homePanelOrder,
+        hiddenHomePanels: hiddenHomePanels,
+        hiddenHomeKeyNumbers: hiddenHomeKeyNumbers,
+        homeQuickActionsPlaced: homeQuickActionsPlaced,
+        o2CellUnit: o2CellUnit,
+        counterdiffusionShowAll: counterdiffusionShowAll,
+        perdixOverlayEnabled: perdixOverlayEnabled,
+        perdixOverlayX: perdixOverlayX,
+        perdixOverlayY: perdixOverlayY,
+      );
+      _landedGeneration = generation;
       return;
     }
 
@@ -2003,13 +2191,27 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         followViewportPref != defaults.profileMetricsFollowViewport
         ? followViewportPref
         : null;
+    final zoomTimeOnlyCandidate =
+        zoomTimeOnlyPref != defaults.profileZoomTimeOnly
+        ? zoomTimeOnlyPref
+        : null;
     // Nothing to adopt (no pref, or only defaults): skip the row read.
-    final unset = pscrRatioCandidate == null && followViewportCandidate == null
-        ? (pscrRatio: false, profileMetricsFollowViewport: false)
+    final unset =
+        pscrRatioCandidate == null &&
+            followViewportCandidate == null &&
+            zoomTimeOnlyCandidate == null
+        ? (
+            pscrRatio: false,
+            profileMetricsFollowViewport: false,
+            profileZoomTimeOnly: false,
+          )
         : await _repository.unsetAdoptableColumns(diverId);
     final adoptPscrRatio = unset.pscrRatio ? pscrRatioCandidate : null;
     final adoptFollowViewport = unset.profileMetricsFollowViewport
         ? followViewportCandidate
+        : null;
+    final adoptZoomTimeOnly = unset.profileZoomTimeOnly
+        ? zoomTimeOnlyCandidate
         : null;
 
     // Load settings from database
@@ -2018,11 +2220,15 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     // write only fills columns still null, so whenever one was attempted
     // re-read the row: a sync may have filled a column since [created] was
     // read, and then the write lands nothing but the row has still moved.
-    final adopting = adoptPscrRatio != null || adoptFollowViewport != null;
+    final adopting =
+        adoptPscrRatio != null ||
+        adoptFollowViewport != null ||
+        adoptZoomTimeOnly != null;
     await _repository.adoptDeviceLocalValues(
       diverId,
       pscrRatio: adoptPscrRatio,
       profileMetricsFollowViewport: adoptFollowViewport,
+      profileZoomTimeOnly: adoptZoomTimeOnly,
     );
     final settings = adopting
         ? await _repository.getSettingsForDiver(diverId) ?? created
@@ -2042,6 +2248,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       homePanelOrder: homePanelOrder,
       hiddenHomePanels: hiddenHomePanels,
       hiddenHomeKeyNumbers: hiddenHomeKeyNumbers,
+      homeQuickActionsPlaced: homeQuickActionsPlaced,
       o2CellUnit: o2CellUnit,
       counterdiffusionShowAll: counterdiffusionShowAll,
       perdixOverlayEnabled: perdixOverlayEnabled,
@@ -2099,6 +2306,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   /// [devicePrefs] false skips the preferences for a change that has none,
   /// such as how a list was left (issue #3748), saved on most list taps.
   Future<void> _saveSettings({bool devicePrefs = true}) async {
+    if (_readOnly) return;
     // Taken before the first await: [state] can move on, and a diver switch
     // can start, while the writes below are out. The row write carries
     // exactly this change, to the diver it was made for.
@@ -2131,6 +2339,10 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
             hiddenPanels.toList()..sort(),
           );
         }
+        await prefs.setBool(
+          SettingsKeys.homeQuickActionsPlaced,
+          state.homeQuickActionsPlaced,
+        );
         final hiddenTiles = state.hiddenHomeKeyNumbers;
         if (hiddenTiles != null) {
           await prefs.setStringList(
@@ -2138,22 +2350,17 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
             hiddenTiles.toList()..sort(),
           );
         }
-        await prefs.setString(SettingsKeys.o2CellUnit, state.o2CellUnit.name);
-        await prefs.setBool(
-          SettingsKeys.counterdiffusionShowAll,
-          state.counterdiffusionShowAll,
-        );
-        await prefs.setBool(
-          SettingsKeys.perdixOverlayEnabled,
-          state.perdixOverlayEnabled,
-        );
-        final perdixX = state.perdixOverlayX;
-        if (perdixX != null) {
-          await prefs.setDouble(SettingsKeys.perdixOverlayX, perdixX);
-        }
-        final perdixY = state.perdixOverlayY;
-        if (perdixY != null) {
-          await prefs.setDouble(SettingsKeys.perdixOverlayY, perdixY);
+        for (final MapEntry(:key, :value) in profileDevicePrefs(
+          state,
+        ).entries) {
+          switch (value) {
+            case final String v:
+              await prefs.setString(key, v);
+            case final bool v:
+              await prefs.setBool(key, v);
+            case final double v:
+              await prefs.setDouble(key, v);
+          }
         }
         await _writeCachedTheme(prefs);
       }
@@ -2167,6 +2374,10 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
           await prefs.setBool(
             SettingsKeys.profileMetricsFollowViewport,
             state.profileMetricsFollowViewport,
+          );
+          await prefs.setBool(
+            SettingsKeys.profileZoomTimeOnly,
+            state.profileZoomTimeOnly,
           );
         }
         // No diver yet: the device-local pref is the seascape knobs' only
@@ -2233,6 +2444,9 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       if (DiverSettingsRepository.storesSameSettings(stored, base)) return;
       _replaceBase(stored);
       state = _withDeviceLocalPrefs(stored);
+      // A read-only notifier (a desktop pop-out, issue #5078) only shows the
+      // change: the cached theme and the notifications are the main window's.
+      if (_readOnly) return;
       await _writeCachedTheme(_ref.read(sharedPreferencesProvider));
       _scheduleNotificationsIfNeeded();
       return;
@@ -2373,6 +2587,16 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
 
   Future<void> setDefaultCurrency(String currencyCode) => _update(
     (s) => s.copyWith(defaultCurrency: currencyCode.trim().toUpperCase()),
+  );
+
+  /// Sets the currencies listed first in every currency picker (issue
+  /// #4997), normalised and in the given order.
+  Future<void> setPreferredCurrencyCodes(List<String> codes) => _update(
+    (s) => s.copyWith(
+      preferredCurrencyCodes: List.unmodifiable(
+        normalizePreferredCurrencyCodes(codes),
+      ),
+    ),
   );
 
   /// Sets the visibility calibration.
@@ -2663,14 +2887,33 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   static double ccrPpO2OnGrid(double value) =>
       (value.clamp(ccrPpO2Min, ccrPpO2Max) * 10).round() / 10;
 
+  /// Range of the setpoint switch depth slider (issue #3793), in meters. A
+  /// value outside it is typed into the number field.
+  static const double ccrSwitchDepthSliderMin = 3.0;
+  static const double ccrSwitchDepthSliderMax = 30.0;
+
+  /// Range of the setpoint switch depth the number field accepts, in meters.
+  static const double ccrSwitchDepthInputMin = 0.0;
+  static const double ccrSwitchDepthInputMax = 100.0;
+
+  /// [value] clamped to the input range and rounded to the millimeter. Not
+  /// to 0.1 m: a depth typed in feet must survive the round trip (30 ft is
+  /// 9.144 m, which a 0.1 m grid turns into 29.9 ft).
+  static double ccrSwitchDepthOnGrid(double value) =>
+      (value.clamp(ccrSwitchDepthInputMin, ccrSwitchDepthInputMax) * 1000)
+          .round() /
+      1000;
+
   /// Set the CCR ppO2 limits in one persisted write. Each is put on the
   /// [ccrPpO2Min]..[ccrPpO2Max] 0.1 bar grid, and the high setpoint is held
   /// at or above the low one, the same "never inverted" rule
-  /// [setPpO2Limits] keeps.
+  /// [setPpO2Limits] keeps. A [setpointSwitchDepth] of null keeps the stored
+  /// switch depth; otherwise it goes through [ccrSwitchDepthOnGrid].
   Future<void> setCcrPpO2Limits({
     required double setpointLow,
     required double setpointHigh,
     required double diluentModPpO2,
+    double? setpointSwitchDepth,
   }) async {
     final low = ccrPpO2OnGrid(setpointLow);
     final high = ccrPpO2OnGrid(setpointHigh);
@@ -2678,6 +2921,9 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       (s) => s.copyWith(
         ccrSetpointLow: low,
         ccrSetpointHigh: high < low ? low : high,
+        ccrSetpointSwitchDepth: setpointSwitchDepth == null
+            ? null
+            : ccrSwitchDepthOnGrid(setpointSwitchDepth),
         ccrDiluentModPpO2: ccrPpO2OnGrid(diluentModPpO2),
       ),
     );
@@ -2785,9 +3031,14 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     // Copied now: the change may wait for the load.
     final orderCopy = List<String>.unmodifiable(order);
     final hiddenCopy = Set<String>.unmodifiable(hidden);
+    // A saved layout is the diver's own: Quick Actions is where they put
+    // it, so Home stops placing it for them.
     return _update(
-      (s) =>
-          s.copyWith(homePanelOrder: orderCopy, hiddenHomePanels: hiddenCopy),
+      (s) => s.copyWith(
+        homePanelOrder: orderCopy,
+        hiddenHomePanels: hiddenCopy,
+        homeQuickActionsPlaced: true,
+      ),
     );
   }
 
@@ -3234,6 +3485,15 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setShowCountryFlags(bool value) =>
       _update((s) => s.copyWith(showCountryFlags: value));
 
+  Future<void> setShowDiveCountryFlags(bool value) =>
+      _update((s) => s.copyWith(showDiveCountryFlags: value));
+
+  Future<void> setShowBuddyCountryFlags(bool value) =>
+      _update((s) => s.copyWith(showBuddyCountryFlags: value));
+
+  Future<void> setShowTripCountryFlags(bool value) =>
+      _update((s) => s.copyWith(showTripCountryFlags: value));
+
   Future<void> setShowMaxDepthMarker(bool value) =>
       _update((s) => s.copyWith(showMaxDepthMarker: value));
 
@@ -3326,6 +3586,9 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setDefaultShowComputerRmv(bool value) =>
       _update((s) => s.copyWith(defaultShowComputerRmv: value));
 
+  Future<void> setDefaultShowTrim(bool value) =>
+      _update((s) => s.copyWith(defaultShowTrim: value));
+
   Future<void> setDefaultShowEstimatedTankPressure(bool value) =>
       _update((s) => s.copyWith(defaultShowEstimatedTankPressure: value));
 
@@ -3409,6 +3672,16 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setSiteDetailLayout(DiveDetailLayout layout) =>
       _update((s) => s.copyWith(siteDetailLayout: layout));
 
+  Future<void> setEquipmentDetailSections(
+    List<EquipmentDetailSectionConfig> sections,
+  ) {
+    final copy = List<EquipmentDetailSectionConfig>.unmodifiable(sections);
+    return _update((s) => s.copyWith(equipmentDetailSections: copy));
+  }
+
+  Future<void> resetEquipmentDetailSections() =>
+      _update((s) => s.copyWith(clearEquipmentDetailSections: true));
+
   /// Record whether Site Details card [id] shows unfolded in the list
   /// layout. Fold state rides in the card list, so this rewrites that list
   /// with the one entry changed, and does nothing when it already matches.
@@ -3428,6 +3701,22 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
 
   Future<void> setProfileMetricsFollowViewport(bool value) =>
       _update((s) => s.copyWith(profileMetricsFollowViewport: value));
+
+  /// Saves the Zoom choice as the pair of flags it stands for. Time only
+  /// leaves the viewport flag alone, so going back restores it.
+  Future<void> setProfileZoomMode(ProfileZoomMode mode) => _update(
+    (s) => switch (mode) {
+      ProfileZoomMode.timeOnly => s.copyWith(profileZoomTimeOnly: true),
+      ProfileZoomMode.keepOverlaysInView => s.copyWith(
+        profileZoomTimeOnly: false,
+        profileMetricsFollowViewport: true,
+      ),
+      ProfileZoomMode.magnifyOverlays => s.copyWith(
+        profileZoomTimeOnly: false,
+        profileMetricsFollowViewport: false,
+      ),
+    },
+  );
 
   Future<void> setO2CellUnit(O2CellUnit value) =>
       _update((s) => s.copyWith(o2CellUnit: value));
@@ -3572,6 +3861,20 @@ final defaultCurrencyProvider = Provider<String>((ref) {
   return ref.watch(settingsProvider.select((s) => s.defaultCurrency));
 });
 
+/// The active diver's preferred currencies (issue #4997), which every
+/// currency picker lists first.
+///
+/// Selects the joined codes rather than the list itself, since every
+/// settings load decodes a fresh list: this way a picker rebuilds only when
+/// the preferences change, not on every settings write. Codes are always
+/// three letters, so a comma cannot occur inside one.
+final preferredCurrencyCodesProvider = Provider<List<String>>((ref) {
+  final key = ref.watch(
+    settingsProvider.select((s) => s.preferredCurrencyCodes.join(',')),
+  );
+  return key.isEmpty ? const [] : List.unmodifiable(key.split(','));
+});
+
 final altitudeUnitProvider = Provider<AltitudeUnit>((ref) {
   return ref.watch(settingsProvider.select((s) => s.altitudeUnit));
 });
@@ -3668,6 +3971,10 @@ final ccrSetpointLowProvider = Provider<double>((ref) {
 
 final ccrSetpointHighProvider = Provider<double>((ref) {
   return ref.watch(settingsProvider.select((s) => s.ccrSetpointHigh));
+});
+
+final ccrSetpointSwitchDepthProvider = Provider<double>((ref) {
+  return ref.watch(settingsProvider.select((s) => s.ccrSetpointSwitchDepth));
 });
 
 final ccrDiluentModPpO2Provider = Provider<double>((ref) {
@@ -3915,9 +4222,25 @@ final showMapBackgroundOnSiteCardsProvider = Provider<bool>((ref) {
   );
 });
 
-/// Whether flags show beside site locations and trips (issue #4426).
+/// Whether flags show beside site locations (issue #4426): the Sites switch
+/// since issue #5001.
 final showCountryFlagsProvider = Provider<bool>((ref) {
   return ref.watch(settingsProvider.select((s) => s.showCountryFlags));
+});
+
+/// Whether flags show on dive cards and the dive header (issue #5001).
+final showDiveCountryFlagsProvider = Provider<bool>((ref) {
+  return ref.watch(settingsProvider.select((s) => s.showDiveCountryFlags));
+});
+
+/// Whether flags show on buddy rows and the buddy page (issue #5001).
+final showBuddyCountryFlagsProvider = Provider<bool>((ref) {
+  return ref.watch(settingsProvider.select((s) => s.showBuddyCountryFlags));
+});
+
+/// Whether flags show on trip rows and trip pages (issue #5001).
+final showTripCountryFlagsProvider = Provider<bool>((ref) {
+  return ref.watch(settingsProvider.select((s) => s.showTripCountryFlags));
 });
 
 final showMaxDepthMarkerProvider = Provider<bool>((ref) {

@@ -30,18 +30,26 @@ import 'package:submersion/features/dashboard/presentation/providers/gauge_provi
 import 'package:submersion/features/dashboard/presentation/providers/home_panel_providers.dart';
 import 'package:submersion/features/dashboard/presentation/providers/media_ribbon_providers.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/dashboard_grid.dart';
-import 'package:submersion/features/dashboard/presentation/widgets/home_header_bar.dart';
+import 'package:submersion/features/dashboard/presentation/widgets/hero_header.dart';
+import 'package:submersion/features/dashboard/presentation/widgets/home_lights.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/home_panel.dart';
+import 'package:submersion/features/dashboard/presentation/widgets/quick_actions_card.dart';
 import 'package:submersion/features/demo_mode/presentation/widgets/demo_exit_entries.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_draft_providers.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_providers.dart';
 import 'package:submersion/features/equipment/presentation/providers/equipment_providers.dart';
+import 'package:submersion/features/insights/presentation/providers/career_totals_provider.dart';
+import 'package:submersion/features/insights/presentation/providers/insights_providers.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:submersion/features/species_id/presentation/widgets/home_species_banner.dart';
+import 'package:submersion/features/species_id/presentation/widgets/species_batch_progress_card.dart';
+import 'package:submersion/features/species_id/presentation/widgets/species_new_media_card.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
+import 'package:submersion/core/theme/spacing.dart';
 
-/// Home as a technical dashboard (issue #4824): a slim header with the
-/// status lights over a grid of panels whose rows always run edge to edge.
+/// Home as a technical dashboard (issue #4824): the welcome banner and the
+/// status lights, pinned above a grid of panels whose rows always run edge
+/// to edge.
 /// Which panels show, and in what order, comes from the diver's layout
 /// (a preset they may have customised).
 class DashboardPage extends ConsumerWidget {
@@ -56,6 +64,9 @@ class DashboardPage extends ConsumerWidget {
       ),
       legacyHiddenCards: ref.watch(
         settingsProvider.select((s) => s.hiddenHomeCards),
+      ),
+      quickActionsPlaced: ref.watch(
+        settingsProvider.select((s) => s.homeQuickActionsPlaced),
       ),
     );
     final hiddenTiles = ref.watch(
@@ -133,6 +144,9 @@ class DashboardPage extends ConsumerWidget {
     final tier = homeWidthTierOf(context);
     final rows = packHomeRows(visible, tier);
     final noDives = ref.watch(diveStatisticsProvider).value?.totalDives == 0;
+    // The status lights' row under the banner, left out when it would be
+    // empty.
+    final lights = homeHasLights(context, ref);
 
     double rowHeight(HomeRow row) =>
         row.panels.first == HomePanelType.keyNumbers
@@ -146,9 +160,15 @@ class DashboardPage extends ConsumerWidget {
     return Scaffold(
       body: SafeArea(
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const HomeHeaderBar(),
-            const HomeStatusStrip(),
+            // The welcome banner and the lights stay above the scroll view,
+            // so they hold their place while the panels scroll.
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
+              child: HeroHeader(),
+            ),
+            if (lights) const HomeLightsRow(),
             Expanded(
               child: RefreshIndicator(
                 onRefresh: () async => _refresh(ref),
@@ -159,8 +179,34 @@ class DashboardPage extends ConsumerWidget {
                     // The species model offer, for a diver who would
                     // otherwise never hear of it (issue #4881).
                     const SliverToBoxAdapter(child: HomeSpeciesBanner()),
+                    // New photos and videos not yet checked for species
+                    // (issue #5127): an offer, never a run of its own.
+                    const SliverToBoxAdapter(
+                      child: SpeciesNewMediaCard(
+                        margin: EdgeInsets.fromLTRB(
+                          Spacing.s12,
+                          Spacing.s12,
+                          Spacing.s12,
+                          0,
+                        ),
+                      ),
+                    ),
+                    // Find species over many dives, while it runs (issue
+                    // #5127): draws nothing otherwise.
+                    const SliverToBoxAdapter(
+                      child: SpeciesBatchProgressCard(
+                        margin: EdgeInsets.fromLTRB(
+                          Spacing.s12,
+                          Spacing.s12,
+                          Spacing.s12,
+                          0,
+                        ),
+                      ),
+                    ),
                     SliverPadding(
-                      padding: const EdgeInsets.all(12),
+                      // The lights' hit areas already leave a gap above the
+                      // first panel; the full 12 would double it.
+                      padding: EdgeInsets.fromLTRB(12, lights ? 2 : 12, 12, 12),
                       // The first-dive panel cannot be hidden, so an empty
                       // log keeps the grid even with every panel off. With
                       // dives, no panel to show (all off, or the ones on
@@ -198,6 +244,7 @@ class DashboardPage extends ConsumerWidget {
 
   static Widget _panel(HomePanelType panel) => switch (panel) {
     HomePanelType.keyNumbers => const KeyNumbersPanel(),
+    HomePanelType.quickActions => const QuickActionsCard(),
     HomePanelType.waitingForDownload => const WaitingForDownloadPanel(),
     HomePanelType.preDive => const PreDivePanel(),
     HomePanelType.activeCourses => const ActiveCoursePanel(),
@@ -225,6 +272,10 @@ class DashboardPage extends ConsumerWidget {
   /// Everything Home reads, so a pull to refresh reloads all of it.
   void _refresh(WidgetRef ref) {
     ref.invalidate(diveStatisticsProvider);
+    // The welcome banner's totals and countries.
+    ref.invalidate(careerTotalsProvider);
+    ref.invalidate(logbookDiveCountsProvider);
+    ref.invalidate(homeCountriesVisitedProvider);
     ref.invalidate(recentDivesProvider);
     ref.invalidate(dashboardGaugesProvider);
     ref.invalidate(daysSinceLastDiveProvider);

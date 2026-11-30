@@ -39,6 +39,9 @@ class HomeAppearancePage extends ConsumerWidget {
       legacyHiddenCards: ref.watch(
         settingsProvider.select((s) => s.hiddenHomeCards),
       ),
+      quickActionsPlaced: ref.watch(
+        settingsProvider.select((s) => s.homeQuickActionsPlaced),
+      ),
     );
     final hiddenTiles = ref.watch(
       settingsProvider.select((s) => s.hiddenHomeKeyNumbers),
@@ -123,7 +126,6 @@ class HomeAppearancePage extends ConsumerWidget {
     };
 
     final tilesShown = KeyNumbersPanel.enabledTiles(hiddenTiles).length;
-
     final content = CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
