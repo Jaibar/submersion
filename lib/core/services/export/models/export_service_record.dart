@@ -7,7 +7,11 @@ import 'package:submersion/core/constants/enums.dart';
 class ServiceRecord {
   final String id;
   final String equipmentId;
-  final ServiceType serviceType;
+  final ServiceCategory serviceCategory;
+
+  /// The service kind (clock) the record fulfils (issue #2651); null when
+  /// untagged.
+  final String? serviceKindId;
   final DateTime serviceDate;
   final String? provider;
   final double? cost;
@@ -15,15 +19,20 @@ class ServiceRecord {
   final DateTime? nextServiceDue;
   final String notes;
 
+  /// The version a firmware update installed (issue #5104).
+  final String? firmwareVersion;
+
   const ServiceRecord({
     required this.id,
     required this.equipmentId,
-    required this.serviceType,
+    required this.serviceCategory,
+    this.serviceKindId,
     required this.serviceDate,
     this.provider,
     this.cost,
     this.currency = 'USD',
     this.nextServiceDue,
     this.notes = '',
+    this.firmwareVersion,
   });
 }

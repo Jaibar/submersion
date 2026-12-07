@@ -6,26 +6,35 @@ import 'package:submersion/core/constants/enums.dart';
 class ServiceRecord extends Equatable {
   final String id;
   final String equipmentId;
-  final ServiceType serviceType;
+  final ServiceCategory serviceCategory;
+
+  /// Which service kind (clock) this record fulfills; null = untagged.
+  final String? serviceKindId;
   final DateTime serviceDate;
   final String? provider;
   final double? cost;
   final String currency;
   final DateTime? nextServiceDue;
   final String notes;
+
+  /// The version a firmware update installed (issue #5104); null for every
+  /// other kind of record.
+  final String? firmwareVersion;
   final DateTime createdAt;
   final DateTime updatedAt;
 
   const ServiceRecord({
     required this.id,
     required this.equipmentId,
-    required this.serviceType,
+    required this.serviceCategory,
+    this.serviceKindId,
     required this.serviceDate,
     this.provider,
     this.cost,
     this.currency = 'USD',
     this.nextServiceDue,
     this.notes = '',
+    this.firmwareVersion,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -53,26 +62,32 @@ class ServiceRecord extends Equatable {
   ServiceRecord copyWith({
     String? id,
     String? equipmentId,
-    ServiceType? serviceType,
+    ServiceCategory? serviceCategory,
+    String? serviceKindId,
     DateTime? serviceDate,
     String? provider,
     double? cost,
     String? currency,
     DateTime? nextServiceDue,
     String? notes,
+    Object? firmwareVersion = _undefined,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
     return ServiceRecord(
       id: id ?? this.id,
       equipmentId: equipmentId ?? this.equipmentId,
-      serviceType: serviceType ?? this.serviceType,
+      serviceCategory: serviceCategory ?? this.serviceCategory,
+      serviceKindId: serviceKindId ?? this.serviceKindId,
       serviceDate: serviceDate ?? this.serviceDate,
       provider: provider ?? this.provider,
       cost: cost ?? this.cost,
       currency: currency ?? this.currency,
       nextServiceDue: nextServiceDue ?? this.nextServiceDue,
       notes: notes ?? this.notes,
+      firmwareVersion: identical(firmwareVersion, _undefined)
+          ? this.firmwareVersion
+          : firmwareVersion as String?,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -84,7 +99,7 @@ class ServiceRecord extends Equatable {
     return ServiceRecord(
       id: '',
       equipmentId: equipmentId,
-      serviceType: ServiceType.annual,
+      serviceCategory: ServiceCategory.annual,
       serviceDate: now,
       createdAt: now,
       updatedAt: now,
@@ -95,14 +110,20 @@ class ServiceRecord extends Equatable {
   List<Object?> get props => [
     id,
     equipmentId,
-    serviceType,
+    serviceCategory,
+    serviceKindId,
     serviceDate,
     provider,
     cost,
     currency,
     nextServiceDue,
     notes,
+    firmwareVersion,
     createdAt,
     updatedAt,
   ];
 }
+
+/// Marks a [ServiceRecord.copyWith] argument the caller left out, so
+/// `firmwareVersion: null` can clear the version.
+const Object _undefined = Object();

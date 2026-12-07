@@ -1,27 +1,44 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
 
-import 'package:submersion/core/constants/enums.dart';
+import 'package:submersion/features/dive_sites/domain/entities/dive_site.dart';
+import 'package:submersion/features/marine_life/presentation/species_display.dart';
+import 'package:submersion/features/marine_life/presentation/widgets/site_species_chip_groups.dart';
+import 'package:submersion/features/marine_life/presentation/widgets/species_tier_header.dart';
+import 'package:submersion/features/reef/presentation/widgets/nearby_species_tier.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/features/marine_life/domain/entities/species.dart';
 import 'package:submersion/features/marine_life/presentation/providers/species_providers.dart';
-import 'package:submersion/features/marine_life/presentation/widgets/species_picker_dialog.dart';
+import 'package:submersion/shared/widgets/record_editing/record_card_header.dart';
 
-/// Section widget displaying marine life at a dive site
+/// The marine life at a dive site, shown only: the site page's Marine life
+/// card, whose pencil edits the expected species in a sitting (issue #4527,
+/// phase 2), the one way to change them.
 class SiteMarineLifeSection extends ConsumerWidget {
   final String siteId;
-  final bool readOnly;
+
+  /// When present, a "Recorded nearby" tier is shown from online sources.
+  final GeoPoint? location;
+
+  /// The expected species to show in place of those stored: a sitting's,
+  /// once the diver has changed them (issue #4527).
+  final List<SiteSpeciesEntry>? species;
 
   const SiteMarineLifeSection({
     super.key,
     required this.siteId,
-    this.readOnly = false,
+    this.location,
+    this.species,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final spottedAsync = ref.watch(siteSpottedSpeciesProvider(siteId));
-    final expectedAsync = ref.watch(siteExpectedSpeciesProvider(siteId));
+    final held = species;
+    final expectedAsync = held != null
+        ? AsyncValue.data(held)
+        : ref.watch(siteExpectedSpeciesProvider(siteId));
 
     return Card(
       child: Padding(
@@ -32,26 +49,49 @@ class SiteMarineLifeSection extends ConsumerWidget {
             _buildHeader(context),
             const SizedBox(height: 16),
             _buildSpottedSection(context, ref, spottedAsync),
-            const SizedBox(height: 16),
+            _sectionDivider,
             _buildExpectedSection(context, ref, expectedAsync),
+            if (location != null)
+              // Shown only, as on the species map: a species opens its
+              // page, and adding one is the unlocked card's (plan 7). The
+              // divider comes with the tier's header, since the tier alone
+              // knows whether it draws anything.
+              NearbySpeciesTier(
+                siteId: siteId,
+                location: location!,
+                onSpeciesTap: (id) => _openSpecies(context, id),
+                headerBuilder: (context, count) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _sectionDivider,
+                    SpeciesTierHeader(
+                      icon: Icons.travel_explore,
+                      title: context.l10n.reef_species_recordedNearby,
+                      count: count,
+                    ),
+                  ],
+                ),
+              ),
           ],
         ),
       ),
     );
   }
 
+  /// Every species on the card opens its page, whichever section lists it
+  /// (issue #5172).
+  static void _openSpecies(BuildContext context, String speciesId) =>
+      context.push('/species/$speciesId');
+
+  /// What separates one section of the card from the next.
+  static const Widget _sectionDivider = Divider(height: 32);
+
   Widget _buildHeader(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-
-    return Row(
-      children: [
-        Icon(Icons.water, size: 20, color: colorScheme.primary),
-        const SizedBox(width: 8),
-        Text(
-          context.l10n.marineLife_siteSection_title,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-      ],
+    // The pencil, while the page is unlocked (issue #4527).
+    return RecordCardHeader(
+      title: context.l10n.marineLife_siteSection_title,
+      leading: Icon(Icons.water, size: 20, color: colorScheme.primary),
     );
   }
 
@@ -65,21 +105,11 @@ class SiteMarineLifeSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Icon(
-              Icons.visibility,
-              size: 16,
-              color: colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              context.l10n.marineLife_siteSection_spottedHere,
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
+        SpeciesTierHeader(
+          icon: Icons.visibility,
+          title: context.l10n.marineLife_siteSection_spottedHere,
+          // None over an error, though the value keeps the last list.
+          count: spottedAsync.hasError ? null : spottedAsync.value?.length,
         ),
         const SizedBox(height: 8),
         spottedAsync.when(
@@ -93,19 +123,24 @@ class SiteMarineLifeSection extends ConsumerWidget {
                 ),
               );
             }
-            return _buildSpeciesChips(
-              context,
-              spotted
+            return SiteSpeciesChipGroups(
+              // Another site opens collapsed.
+              key: ValueKey(('spotted', siteId)),
+              onSpeciesTap: (id) => _openSpecies(context, id),
+              species: spotted
                   .map(
-                    (s) => _SpeciesChipData(
-                      id: s.speciesId,
-                      name: s.speciesName,
+                    (s) => SiteSpeciesChipData(
+                      speciesId: s.speciesId,
+                      name: localizedSpeciesName(
+                        context.l10n,
+                        s.speciesId,
+                        s.speciesName,
+                      ),
                       category: s.category,
                       count: s.sightingCount,
                     ),
                   )
                   .toList(),
-              showCount: true,
             );
           },
           loading: () => const SizedBox(
@@ -133,31 +168,11 @@ class SiteMarineLifeSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Icon(
-              Icons.auto_awesome,
-              size: 16,
-              color: colorScheme.onSurfaceVariant,
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                context.l10n.marineLife_siteSection_expectedSpecies,
-                style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ),
-            if (!readOnly)
-              IconButton(
-                icon: Icon(Icons.edit, size: 18, color: colorScheme.primary),
-                visualDensity: VisualDensity.compact,
-                tooltip:
-                    context.l10n.marineLife_siteSection_editExpectedTooltip,
-                onPressed: () => _showSpeciesPicker(context, ref),
-              ),
-          ],
+        SpeciesTierHeader(
+          icon: Icons.auto_awesome,
+          title: context.l10n.marineLife_siteSection_expectedSpecies,
+          // None over an error, though the value keeps the last list.
+          count: expectedAsync.hasError ? null : expectedAsync.value?.length,
         ),
         const SizedBox(height: 8),
         expectedAsync.when(
@@ -171,18 +186,22 @@ class SiteMarineLifeSection extends ConsumerWidget {
                 ),
               );
             }
-            return _buildSpeciesChips(
-              context,
-              expected
+            return SiteSpeciesChipGroups(
+              key: ValueKey(('expected', siteId)),
+              onSpeciesTap: (id) => _openSpecies(context, id),
+              species: expected
                   .map(
-                    (s) => _SpeciesChipData(
-                      id: s.speciesId,
-                      name: s.speciesName,
+                    (s) => SiteSpeciesChipData(
+                      speciesId: s.speciesId,
+                      name: localizedSpeciesName(
+                        context.l10n,
+                        s.speciesId,
+                        s.speciesName,
+                      ),
                       category: s.category,
                     ),
                   )
                   .toList(),
-              showCount: false,
             );
           },
           loading: () => const SizedBox(
@@ -199,151 +218,4 @@ class SiteMarineLifeSection extends ConsumerWidget {
       ],
     );
   }
-
-  Widget _buildSpeciesChips(
-    BuildContext context,
-    List<_SpeciesChipData> species, {
-    required bool showCount,
-  }) {
-    // Group by category
-    final grouped = <SpeciesCategory, List<_SpeciesChipData>>{};
-    for (final s in species) {
-      grouped.putIfAbsent(s.category, () => []).add(s);
-    }
-
-    final colorScheme = Theme.of(context).colorScheme;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: grouped.entries.map((entry) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                entry.key.displayName,
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: entry.value.map((s) {
-                  final chipLabel = showCount && s.count != null
-                      ? context.l10n
-                            .marineLife_siteSection_spottedCountSemantics(
-                              s.name,
-                              s.count!,
-                            )
-                      : s.name;
-                  return Semantics(
-                    label: chipLabel,
-                    child: Chip(
-                      avatar: ExcludeSemantics(
-                        child: Icon(
-                          _getCategoryIcon(s.category),
-                          size: 16,
-                          color: _getCategoryColor(s.category),
-                        ),
-                      ),
-                      label: Text(
-                        showCount && s.count != null
-                            ? '${s.name} (${s.count})'
-                            : s.name,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      visualDensity: VisualDensity.compact,
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ],
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  Future<void> _showSpeciesPicker(BuildContext context, WidgetRef ref) async {
-    final expected = ref.read(siteExpectedSpeciesProvider(siteId)).valueOrNull;
-    final selectedIds = expected?.map((e) => e.speciesId).toSet() ?? {};
-
-    final result = await showDialog<Set<String>>(
-      context: context,
-      builder: (context) => SpeciesPickerDialog(initialSelection: selectedIds),
-    );
-
-    if (result != null) {
-      final notifier = ref.read(
-        siteExpectedSpeciesNotifierProvider(siteId).notifier,
-      );
-      await notifier.setSpecies(result.toList());
-      ref.invalidate(siteExpectedSpeciesProvider(siteId));
-    }
-  }
-
-  IconData _getCategoryIcon(SpeciesCategory category) {
-    switch (category) {
-      case SpeciesCategory.fish:
-        return Icons.water;
-      case SpeciesCategory.shark:
-        return Icons.water;
-      case SpeciesCategory.ray:
-        return Icons.water;
-      case SpeciesCategory.mammal:
-        return Icons.water;
-      case SpeciesCategory.turtle:
-        return Icons.water;
-      case SpeciesCategory.invertebrate:
-        return Icons.bug_report;
-      case SpeciesCategory.coral:
-        return Icons.park;
-      case SpeciesCategory.plant:
-        return Icons.grass;
-      case SpeciesCategory.other:
-        return Icons.pets;
-    }
-  }
-
-  Color _getCategoryColor(SpeciesCategory category) {
-    switch (category) {
-      case SpeciesCategory.fish:
-        return Colors.blue;
-      case SpeciesCategory.shark:
-        return Colors.blueGrey;
-      case SpeciesCategory.ray:
-        return Colors.indigo;
-      case SpeciesCategory.mammal:
-        return Colors.teal;
-      case SpeciesCategory.turtle:
-        return Colors.green;
-      case SpeciesCategory.invertebrate:
-        return Colors.orange;
-      case SpeciesCategory.coral:
-        return Colors.pink;
-      case SpeciesCategory.plant:
-        return Colors.lightGreen;
-      case SpeciesCategory.other:
-        return Colors.grey;
-    }
-  }
-}
-
-class _SpeciesChipData {
-  final String id;
-  final String name;
-  final SpeciesCategory category;
-  final int? count;
-
-  _SpeciesChipData({
-    required this.id,
-    required this.name,
-    required this.category,
-    this.count,
-  });
 }
