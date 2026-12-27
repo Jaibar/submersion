@@ -378,7 +378,7 @@ class _GasGfWhatIfPageState extends ConsumerState<GasGfWhatIfPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              l10n.diveLog_deco_title,
+              l10n.diveLog_detail_section_decoStatus,
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),
@@ -494,14 +494,12 @@ class _GasGfWhatIfPageState extends ConsumerState<GasGfWhatIfPage> {
     List<DiveProfilePoint> points,
   ) {
     final l10n = context.l10n;
-    final weeklyOtu = ref.watch(weeklyOtuProvider(dive.id)).value;
     final logged = _panel(
       context,
       label: l10n.diveLog_gasGfWhatIf_loggedLabel,
       dive: dive,
       analysis: loggedAnalysis,
       points: points,
-      weeklyOtu: weeklyOtu,
     );
     final whatIf = _panel(
       context,
@@ -509,13 +507,6 @@ class _GasGfWhatIfPageState extends ConsumerState<GasGfWhatIfPage> {
       dive: applyGasGfOverrides(dive, _overrides),
       analysis: whatIfAnalysis,
       points: points,
-      // The weekly total counts this dive in full, so swap the logged dive's
-      // OTU for the what-if one; earlier dives of the week stay as logged.
-      weeklyOtu: weeklyOtu == null
-          ? null
-          : weeklyOtu -
-                loggedAnalysis.o2Exposure.otu +
-                whatIfAnalysis.o2Exposure.otu,
     );
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -540,7 +531,6 @@ class _GasGfWhatIfPageState extends ConsumerState<GasGfWhatIfPage> {
     required Dive dive,
     required ProfileAnalysis analysis,
     required List<DiveProfilePoint> points,
-    required double? weeklyOtu,
   }) {
     final selected = ref.watch(profileTrackingIndexProvider(dive.id));
     final hasSelection = selected != null && selected < points.length;
@@ -570,7 +560,9 @@ class _GasGfWhatIfPageState extends ConsumerState<GasGfWhatIfPage> {
       selectedCns: at(analysis.cnsCurve),
       selectedOtu: at(analysis.otuCurve),
       subtitle: subtitle,
-      weeklyOtu: weeklyOtu,
+      // No otuRun: upstream replaced the weekly OTU total with a REPEX run of
+      // consecutive diving days (#5241). Without one the panel shows this
+      // run's own day, so each side is that dive alone, logged or what-if.
     );
 
     final statuses = analysis.decoStatuses;
