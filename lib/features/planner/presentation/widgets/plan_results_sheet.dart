@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'package:submersion/core/constants/gas_mix_display.dart';
 import 'package:submersion/core/constants/enums.dart';
 import 'package:submersion/core/providers/provider.dart';
+import 'package:submersion/core/theme/spacing.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
 import 'package:submersion/features/dive_planner/presentation/providers/dive_planner_providers.dart';
@@ -21,6 +23,7 @@ import 'package:submersion/features/planner/presentation/providers/plan_backgrou
 import 'package:submersion/features/planner/presentation/providers/plan_canvas_providers.dart';
 import 'package:submersion/features/planner/presentation/providers/plan_results_providers.dart';
 import 'package:submersion/features/planner/presentation/providers/plan_series_providers.dart';
+import 'package:submersion/features/planner/presentation/widgets/bailout_gas_figures.dart';
 import 'package:submersion/features/planner/presentation/widgets/plan_gas_row.dart';
 import 'package:submersion/features/planner/presentation/widgets/plan_issue_text.dart';
 import 'package:submersion/features/planner/presentation/widgets/plan_result_status.dart';
@@ -59,7 +62,7 @@ class PlanResultsSheet extends ConsumerWidget {
     String tankLabel(String? tankId) {
       final tank = state.tanks.where((t) => t.id == tankId).firstOrNull;
       if (tank == null) return '--';
-      return tank.name ?? tank.gasMix.name;
+      return tank.name ?? tank.gasMix.localizedName(context.l10n);
     }
 
     // Each of these holds its section's place from a check that takes no
@@ -100,9 +103,14 @@ class PlanResultsSheet extends ConsumerWidget {
           _grip(theme),
           PlanSectionHeader(
             context.l10n.divePlanner_label_decoSchedule,
-            info: (context) =>
-                planDecoScheduleInfo(context.l10n, infoUnits(context)),
+            info: (context) => planDecoScheduleInfo(
+              context.l10n,
+              infoUnits(context),
+              hasDecoZone: outcome.decoZoneEntryMeters != null,
+            ),
           ),
+          if (outcome.decoZoneEntryMeters case final depth?)
+            _DecoZoneFrom(depthMeters: depth, units: units),
           PlanRuntimeTable(
             outcome: outcome,
             units: units,
@@ -145,7 +153,11 @@ class PlanResultsSheet extends ConsumerWidget {
                 infoUnits(context),
                 title: context.l10n.plannerCanvas_bailout_title,
                 summary: context.l10n.info_planner_bailout_summary,
-                terms: const [DiveTerm.bailout],
+                terms: [
+                  DiveTerm.bailout,
+                  if (bailout.value?.decoZoneEntryMeters != null)
+                    DiveTerm.decoZone,
+                ],
               ),
             ),
             PlanResultSection<BailoutOutcome>(
@@ -262,7 +274,14 @@ class PlanResultsSheet extends ConsumerWidget {
               ],
             ),
           ),
-          if (!collapsed) PlanRuntimeTable(outcome: outcome, units: units),
+          // A contingency's times are another plan's: it stays out of the
+          // editor's shared hover (#5540).
+          if (!collapsed)
+            PlanRuntimeTable(
+              outcome: outcome,
+              units: units,
+              sharesHover: false,
+            ),
         ],
       );
     }
@@ -280,7 +299,7 @@ class PlanResultsSheet extends ConsumerWidget {
         row(
           key: lost.tank.id,
           label: context.l10n.plannerCanvas_contingency_lostGas(
-            lost.tank.gasMix.name,
+            lost.tank.gasMix.localizedName(context.l10n),
           ),
           selected: selection.lostTankIds.contains(lost.tank.id),
           onSelect: () => selectionNotifier.toggleLostGas(lost.tank.id),
@@ -300,6 +319,7 @@ class PlanResultsSheet extends ConsumerWidget {
             const Spacer(),
             HeaderInfoButton(
               title: context.l10n.plannerCanvas_contingency_title,
+              endGap: Spacing.s16,
               content: (context) => termsInfo(
                 context.l10n,
                 infoUnits(context),
@@ -347,6 +367,25 @@ class PlanResultsSheet extends ConsumerWidget {
   );
 }
 
+/// Where the ascent enters the deco zone (issue #5275).
+class _DecoZoneFrom extends StatelessWidget {
+  const _DecoZoneFrom({required this.depthMeters, required this.units});
+
+  final double depthMeters;
+  final UnitFormatter units;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: Spacing.s4),
+    child: Text(
+      context.l10n.plannerCanvas_results_decoZoneFrom(
+        units.formatDepth(depthMeters, decimals: 0),
+      ),
+      style: Theme.of(context).textTheme.bodyMedium,
+    ),
+  );
+}
+
 class _BailoutSection extends StatelessWidget {
   const _BailoutSection({required this.outcome, required this.units});
 
@@ -373,9 +412,6 @@ class _BailoutSection extends StatelessWidget {
     final worst = outcome.worstCase;
     // The bailout's figures as its runtime table prints them (#5038).
     final minutes = bailoutScheduleMinutes(outcome);
-    final shortfallColor = outcome.sufficient
-        ? theme.colorScheme.onSurface
-        : theme.colorScheme.error;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -392,26 +428,9 @@ class _BailoutSection extends StatelessWidget {
           style: theme.textTheme.bodyMedium,
         ),
         const SizedBox(height: 4),
-        Row(
-          children: [
-            Text(
-              context.l10n.plannerCanvas_bailout_required(
-                units.formatVolume(worst.litersRequired),
-              ),
-              style: theme.textTheme.bodyMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-                color: shortfallColor,
-              ),
-            ),
-            const SizedBox(width: 16),
-            Text(
-              context.l10n.plannerCanvas_bailout_available(
-                units.formatVolume(outcome.availableLiters),
-              ),
-              style: theme.textTheme.bodyMedium,
-            ),
-          ],
-        ),
+        if (outcome.decoZoneEntryMeters case final depth?)
+          _DecoZoneFrom(depthMeters: depth, units: units),
+        BailoutGasFigures(outcome: outcome, units: units),
         if (!outcome.sufficient)
           PlanWarningRow(
             icon: Icons.error,
@@ -427,7 +446,9 @@ class _BailoutSection extends StatelessWidget {
                 final tank = outcome.bailoutTanks
                     .where((t) => t.id == usage.tankId)
                     .firstOrNull;
-                return tank == null ? '--' : (tank.name ?? tank.gasMix.name);
+                return tank == null
+                    ? '--'
+                    : (tank.name ?? tank.gasMix.localizedName(context.l10n));
               }(),
               units: units,
             ),
@@ -507,11 +528,15 @@ class _BailoutScheduleTable extends StatelessWidget {
                   GasMix(
                     o2: line.row.gasFO2 * 100,
                     he: line.row.gasFHe * 100,
-                  ).name,
+                  ).localizedName(l10n),
                   style: line.row.gasSwitch ? switchStyle : null,
                   flex: 2,
                 ),
-                cell(line.row.ppO2.toStringAsFixed(2)),
+                // A CCR setpoint change stands out like a gas switch (#5923).
+                cell(
+                  line.row.ppO2.toStringAsFixed(2),
+                  style: line.row.setpointChange ? switchStyle : null,
+                ),
                 cell(units.formatDepth(line.row.endMeters, decimals: 0)),
               ],
             ),

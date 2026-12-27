@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:submersion/core/theme/spacing.dart';
 import 'package:submersion/core/platform/device_capabilities.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
@@ -13,6 +14,7 @@ import 'package:submersion/features/media/presentation/providers/media_thumbnail
 import 'package:submersion/features/media/presentation/providers/species_media_providers.dart';
 import 'package:submersion/features/media/presentation/widgets/justified_media_block.dart';
 import 'package:submersion/features/media/presentation/widgets/media_grid.dart';
+import 'package:submersion/features/media/presentation/widgets/media_more_overlay.dart';
 import 'package:submersion/features/media/presentation/widgets/media_library_grid.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 
@@ -25,7 +27,8 @@ const double kSpeciesPhotoGap = 4;
 /// The most rows the section shows before a "+N" tile.
 const int kSpeciesPhotoMaxRows = 3;
 
-/// The photos tagged with one species, on the species detail page.
+/// The photos and videos tagged with one species, on the species detail
+/// page, under the title Media (issue #5382).
 ///
 /// Laid out in justified rows that keep each photo's shape, each captioned
 /// with its dive's date and site, up to [kSpeciesPhotoMaxRows] rows (issue
@@ -66,35 +69,54 @@ class SpeciesPhotosSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 24),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                l10n.marineLife_speciesPhotos_title(entries.length),
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.primary,
-                ),
+        const SizedBox(height: Spacing.s16),
+        // The title at the start and the actions at the end of one line,
+        // the actions dropping under the title when a narrow window or a
+        // large text size leaves them no room beside it (issue #5916). Full
+        // width, since a Wrap otherwise shrinks to its children and has no
+        // room to put between them.
+        SizedBox(
+          width: double.infinity,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      l10n.marineLife_speciesPhotos_title(entries.length),
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    ),
+                  ),
+                  ?changedMark,
+                ],
               ),
-            ),
-            ?changedMark,
-            if (onTagPhotos != null)
-              TextButton.icon(
-                key: const ValueKey('species_tag_photos'),
-                onPressed: onTagPhotos,
-                icon: const Icon(Icons.sell_outlined),
-                label: Text(l10n.marineLife_speciesPhotos_tagPhotos),
+              Wrap(
+                children: [
+                  if (onTagPhotos != null)
+                    TextButton.icon(
+                      key: const ValueKey('species_tag_photos'),
+                      onPressed: onTagPhotos,
+                      icon: const Icon(Icons.sell_outlined),
+                      label: Text(l10n.marineLife_speciesPhotos_tagPhotos),
+                    ),
+                  // A browser links no new media (issue #4121).
+                  if (onAddPhotos != null &&
+                      ref.watch(deviceCapabilitiesProvider).mediaAttach)
+                    TextButton.icon(
+                      key: const ValueKey('species_add_photos'),
+                      onPressed: onAddPhotos,
+                      icon: const Icon(Icons.add_photo_alternate_outlined),
+                      label: Text(l10n.marineLife_speciesPhotos_addPhotos),
+                    ),
+                ],
               ),
-            // A browser links no new media (issue #4121).
-            if (onAddPhotos != null &&
-                ref.watch(deviceCapabilitiesProvider).mediaAttach)
-              TextButton.icon(
-                key: const ValueKey('species_add_photos'),
-                onPressed: onAddPhotos,
-                icon: const Icon(Icons.add_photo_alternate_outlined),
-                label: Text(l10n.marineLife_speciesPhotos_addPhotos),
-              ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 8),
         entriesAsync.when(
@@ -274,7 +296,13 @@ class _SpeciesPhotoTile extends StatelessWidget {
                   ),
           ),
           if (hiddenCount > 0)
-            _MoreOverlay(count: hiddenCount, onTap: onTapMore),
+            MediaMoreOverlay(
+              count: hiddenCount,
+              semanticsLabel: l10n.marineLife_speciesPhotos_moreLabel(
+                hiddenCount,
+              ),
+              onTap: onTapMore,
+            ),
           ?overlay,
         ],
       ),
@@ -316,50 +344,6 @@ class _CaptionBar extends StatelessWidget {
                 style: Theme.of(
                   context,
                 ).textTheme.labelSmall?.copyWith(color: Colors.white),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Dims the last tile shown and counts the photos past it.
-class _MoreOverlay extends StatelessWidget {
-  const _MoreOverlay({required this.count, required this.onTap});
-
-  final int count;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: context.l10n.marineLife_speciesPhotos_moreLabel(count),
-      // excludeSemantics drops the detector's own tap action, so the node
-      // carries it.
-      onTap: onTap,
-      excludeSemantics: true,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: ColoredBox(
-          color: Colors.black.withValues(alpha: 0.5),
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            // A tall photo can leave the last tile narrower than a
-            // three-digit count: scale it down rather than wrap it.
-            child: Center(
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  '+$count',
-                  maxLines: 1,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleLarge?.copyWith(color: Colors.white),
-                ),
               ),
             ),
           ),

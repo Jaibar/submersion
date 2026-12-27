@@ -5,6 +5,8 @@ import 'package:equatable/equatable.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
 import 'package:submersion/features/dive_planner/domain/entities/plan_segment.dart';
 import 'package:submersion/features/planner/domain/entities/segment_phase.dart';
+import 'package:submersion/features/planner/domain/services/overhead/overhead_route.dart'
+    show isOverheadGeneratedSegment;
 
 /// A [PlanSegment] plus the geometry a segment cannot know on its own.
 ///
@@ -19,6 +21,7 @@ class ResolvedLeg extends Equatable {
     required this.startDepth,
     required this.phase,
     required this.runtimeSeconds,
+    this.onFinalAscent = false,
   });
 
   final PlanSegment segment;
@@ -35,6 +38,11 @@ class ResolvedLeg extends Equatable {
   /// total of every leg up to and including this one. The computed deco tail
   /// continues from the last leg's value.
   final int runtimeSeconds;
+
+  /// Whether this leg is part of the dive's final ascent: it comes after the
+  /// last leg that descends or holds the bottom. A CCR plan's ascent setpoint
+  /// stages apply to these legs only (#5923).
+  final bool onFinalAscent;
 
   double get endDepth => segment.targetDepth;
   int get durationSeconds => segment.durationSeconds;
@@ -61,7 +69,13 @@ class ResolvedLeg extends Equatable {
   int get startRuntimeSeconds => runtimeSeconds - durationSeconds;
 
   @override
-  List<Object?> get props => [segment, startDepth, phase, runtimeSeconds];
+  List<Object?> get props => [
+    segment,
+    startDepth,
+    phase,
+    runtimeSeconds,
+    onFinalAscent,
+  ];
 }
 
 /// Resolves authored waypoints into the profile they describe.
@@ -115,8 +129,12 @@ class SegmentChain {
         // ascent: shallower than the deepest point, with nothing deeper
         // still to come. A flat leg at max depth is the bottom, and a flat
         // leg in a multi-level dive that later drops deeper is another
-        // bottom, not a stop.
-        phase = endDepth < maxDepth && deepestAfter[i] <= endDepth
+        // bottom, not a stop. A flat leg of a generated overhead exit is
+        // the team swimming out, never a deco stop (issue #5534).
+        phase =
+            endDepth < maxDepth &&
+                deepestAfter[i] <= endDepth &&
+                !isOverheadGeneratedSegment(segment)
             ? SegmentPhase.stop
             : SegmentPhase.level;
       }
@@ -131,7 +149,22 @@ class SegmentChain {
       );
       startDepth = endDepth;
     }
-    return legs;
+    final lastBottom = legs.lastIndexWhere(
+      (leg) =>
+          leg.phase == SegmentPhase.descent || leg.phase == SegmentPhase.level,
+    );
+    return [
+      for (var i = 0; i < legs.length; i++)
+        i > lastBottom
+            ? ResolvedLeg(
+                segment: legs[i].segment,
+                startDepth: legs[i].startDepth,
+                phase: legs[i].phase,
+                runtimeSeconds: legs[i].runtimeSeconds,
+                onFinalAscent: true,
+              )
+            : legs[i],
+    ];
   }
 
   /// Index of the leg that is "the bottom" of the dive, or null if the diver
@@ -157,15 +190,23 @@ class SegmentChain {
             legs,
             (leg) =>
                 leg.phase == SegmentPhase.level ||
-                (_isSplitDescent(leg) &&
-                    leg.durationSeconds >
-                        PlanSegment.travelSeconds(
-                          metres: leg.endDepth - leg.startDepth,
-                          ratePerMinute: descentRate,
-                        )),
+                holdsAfterDescent(leg, descentRate: descentRate),
           );
     return holding ?? _deepest(legs, _isSplitDescent);
   }
+
+  /// Whether [leg] is a descent split at [descentRate] that still has time
+  /// left to hold at its target, as the quick plan's bottom does (#5183).
+  static bool holdsAfterDescent(
+    ResolvedLeg leg, {
+    required double descentRate,
+  }) =>
+      _isSplitDescent(leg) &&
+      leg.durationSeconds >
+          PlanSegment.travelSeconds(
+            metres: leg.endDepth - leg.startDepth,
+            ratePerMinute: descentRate,
+          );
 
   static bool _isSplitDescent(ResolvedLeg leg) =>
       leg.phase == SegmentPhase.descent && leg.segment.splitAtConfiguredRate;

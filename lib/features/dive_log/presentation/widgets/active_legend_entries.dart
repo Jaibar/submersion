@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 
+import 'package:submersion/core/constants/profile_metrics.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/features/dive_log/presentation/profile_colors/profile_metric.dart';
 import 'package:submersion/features/dive_log/presentation/profile_colors/profile_metric_palette.dart';
 import 'package:submersion/features/dive_log/presentation/providers/profile_legend_provider.dart';
+import 'package:submersion/features/dive_log/presentation/utils/cylinder_namer.dart';
 import 'package:submersion/features/dive_log/presentation/utils/gas_switch_format.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/counterdiffusion_overlay.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/gas_colors.dart';
@@ -49,6 +51,7 @@ List<ActiveLegendEntry> activeLegendEntries(
   required ProfileLegendConfig config,
   required ProfileLegendState state,
   required ProfileMetricPalette palette,
+  required CylinderNamer cylinderNamer,
 }) {
   final l10n = context.l10n;
   final colorScheme = Theme.of(context).colorScheme;
@@ -230,7 +233,7 @@ List<ActiveLegendEntry> activeLegendEntries(
     config.hasGasSwitches,
     state.showGasSwitchMarkers,
     l10n.diveLog_legend_label_gasSwitches,
-    GasColors.nitrox,
+    GasColors.switchMarker,
   );
   add(
     config.hasLateGasSwitches,
@@ -253,16 +256,15 @@ List<ActiveLegendEntry> activeLegendEntries(
 
   // Tank pressures
   if (config.hasMultiTankPressure && config.tankPressures != null) {
-    final sortedTankIds = sortTankIdsByOrder(
+    final sortedTankIds = sortTankIdsByGas(
       config.tankPressures!.keys,
       config.tanks,
     );
+    final titles = cylinderNamer.seriesTitles(sortedTankIds);
     for (var i = 0; i < sortedTankIds.length; i++) {
       final tankId = sortedTankIds[i];
       final tank = _tankById(config.tanks, tankId);
-      final baseLabel = tank != null
-          ? tankLegendLabel(context, tank, fallbackIndex: i + 1)
-          : l10n.diveLog_tank_title(i + 1);
+      final baseLabel = titles[i];
       add(
         true,
         state.isTankPressureVisible(tankId),
@@ -280,7 +282,7 @@ List<ActiveLegendEntry> activeLegendEntries(
   // Decompression
   addPerSource(
     LegendMetric.decoStops,
-    config.hasDecoStopCurve,
+    config.hasDecoStopCurve && !config.hidesActiveDecoStops,
     state.showDecoStops,
     l10n.diveLog_legend_label_decoStops,
     ProfileMetricColors.decoStops,
@@ -296,30 +298,40 @@ List<ActiveLegendEntry> activeLegendEntries(
       calculated: overlay.labelCeilingAsCalculated,
     ),
   );
+  add(
+    config.hasDecoZone,
+    state.showDecoZone,
+    l10n.diveLog_legend_label_decoZone,
+    palette.colorOf(ProfileMetric.decoZone),
+  );
   addPerSource(
     LegendMetric.ndl,
-    config.hasNdlData,
+    config.hasNdlData &&
+        !config.hiddenActiveComputerMetrics.contains(ComputerMetric.ndl),
     state.showNdl,
     l10n.diveLog_legend_label_ndl,
     palette.colorOf(ProfileMetric.ndl),
   );
   addPerSource(
     LegendMetric.tts,
-    config.hasTtsData,
+    config.hasTtsData &&
+        !config.hiddenActiveComputerMetrics.contains(ComputerMetric.tts),
     state.showTts,
     l10n.diveLog_legend_label_tts,
     palette.colorOf(ProfileMetric.tts),
   );
   addPerSource(
     LegendMetric.gtr,
-    config.hasGtrData,
+    config.hasGtrData &&
+        !config.hiddenActiveComputerMetrics.contains(ComputerMetric.gtr),
     state.showGtr,
     l10n.diveLog_legend_label_gtr,
     palette.colorOf(ProfileMetric.gtr),
   );
   addPerSource(
     LegendMetric.cns,
-    config.hasCnsData,
+    config.hasCnsData &&
+        !config.hiddenActiveComputerMetrics.contains(ComputerMetric.cns),
     state.showCns,
     l10n.diveLog_legend_label_cns,
     palette.colorOf(ProfileMetric.cns),

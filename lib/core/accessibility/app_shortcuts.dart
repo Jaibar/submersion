@@ -10,6 +10,7 @@ import 'package:submersion/core/router/section_navigation.dart';
 import 'package:submersion/core/accessibility/not_while_typing_activator.dart';
 import 'package:submersion/core/accessibility/shortcut_registry.dart';
 import 'package:submersion/core/accessibility/shortcuts_help_dialog.dart';
+import 'package:submersion/core/view_only/view_only_mode.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_search_providers.dart';
 import 'package:submersion/features/explore/presentation/providers/explore_gate_providers.dart';
 import 'package:submersion/features/global_search/presentation/providers/global_search_providers.dart';
@@ -42,7 +43,8 @@ class AppShortcuts {
 
   /// Global search's key, with Cmd on macOS and Ctrl elsewhere: the
   /// customary find key (#5230). Anything that names the shortcut, such as
-  /// Home's search pill, reads it here so the hint and the binding agree.
+  /// the tooltip on Home's search button, reads it here so the hint and the
+  /// binding agree.
   static const globalSearchKey = LogicalKeyboardKey.keyF;
 
   /// Forget that the shortcuts were registered, so the next
@@ -234,7 +236,7 @@ class AppShortcuts {
       platformShortcut(LogicalKeyboardKey.keyN): () {
         // PUSH (not go): the digit shortcuts below switch tabs, but this
         // opens a sub-page and must stay poppable (#647).
-        context.push('/dives/new');
+        if (offersLogbookChanges) context.push('/dives/new');
       },
       // Guarded: a tab's own key keeps its route, so no onExit asks about a
       // record held in its list pane (issue #4527).

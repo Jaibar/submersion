@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:submersion/core/constants/app_enums.dart';
+import 'package:submersion/core/constants/units.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/dive_hero_header.dart';
@@ -12,9 +13,13 @@ import 'package:submersion/features/dive_sites/domain/entities/dive_site.dart';
 import 'package:submersion/features/dive_types/domain/entities/dive_type_entity.dart';
 import 'package:submersion/features/dive_types/presentation/providers/dive_type_providers.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
+import 'package:submersion/features/media/domain/entities/media_item.dart';
+import 'package:submersion/features/media/presentation/providers/cover_photo_providers.dart';
+import 'package:submersion/features/media/presentation/widgets/cover_band.dart';
 import 'package:submersion/shared/widgets/country_flag.dart';
 
 import '../../../../helpers/l10n_test_helpers.dart';
+import '../../../media/presentation/support/media_widget_harness.dart';
 
 void main() {
   const units = UnitFormatter(AppSettings());
@@ -32,6 +37,8 @@ void main() {
     DiveHeroHeader header, {
     bool flags = true,
     TextDirection textDirection = TextDirection.ltr,
+    Locale locale = const Locale('en'),
+    MediaItem? cover,
   }) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -40,9 +47,11 @@ void main() {
             (ref) async => const <DiveTypeEntity>[],
           ),
           showDiveCountryFlagsProvider.overrideWithValue(flags),
+          mediaResolverOverride(),
+          coverMediaProvider.overrideWith((ref, key) async => cover),
         ],
         child: localizedMaterialApp(
-          locale: const Locale('en'),
+          locale: locale,
           home: Directionality(
             textDirection: textDirection,
             child: Scaffold(body: header),
@@ -376,6 +385,148 @@ void main() {
 
       expect(cardRect(tester).height, heightWithout);
       expect(tester.getRect(location).width, locationWithout);
+    });
+  });
+
+  group('water temperature (issue #5273)', () {
+    final cold = Dive(
+      id: 'd9',
+      diveNumber: 21,
+      dateTime: DateTime.utc(2026, 5, 9, 9),
+      runtime: const Duration(minutes: 58),
+      waterTemp: 14,
+    );
+
+    testWidgets('labels the stored value as the minimum', (tester) async {
+      await pump(tester, DiveHeroHeader(dive: cold, units: units));
+
+      expect(find.text('14°C'), findsOneWidget);
+      // Short like its neighbours, still the minimum (issue #5549).
+      expect(find.text('Min Temp'), findsOneWidget);
+      expect(find.text('Min Water Temp'), findsNothing);
+      expect(find.text('Water Temp'), findsNothing);
+    });
+
+    testWidgets('shows no average or maximum under it (issue #5480)', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        DiveHeroHeader(dive: cold, units: units, profileMinimumTemp: 13.5),
+      );
+
+      expect(find.textContaining('avg '), findsNothing);
+      expect(find.textContaining('max '), findsNothing);
+      // The column is its icon, value and label, like the other stats.
+      final column = find.ancestor(
+        of: find.text('Min Temp'),
+        matching: find.byType(Column),
+      );
+      expect(
+        find.descendant(of: column.first, matching: find.byType(Text)),
+        findsNWidgets(2),
+      );
+    });
+
+    testWidgets('the stored minimum wins over the profile\'s coldest', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        DiveHeroHeader(dive: cold, units: units, profileMinimumTemp: 13.5),
+      );
+
+      expect(find.text('14°C'), findsOneWidget);
+      expect(find.text('13.5°C'), findsNothing);
+    });
+
+    testWidgets('the profile\'s coldest stands in for a missing minimum', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        DiveHeroHeader(
+          // Every other stat has a value, so any '--' is the temperature's.
+          dive: cold.copyWith(
+            clearWaterTemp: true,
+            maxDepth: 18,
+            bottomTime: const Duration(minutes: 40),
+          ),
+          units: units,
+          profileMinimumTemp: 13.5,
+        ),
+      );
+
+      expect(find.text('13.5°C'), findsOneWidget);
+      expect(find.text('--'), findsNothing);
+    });
+
+    testWidgets('follows the diver\'s temperature unit', (tester) async {
+      const fahrenheit = UnitFormatter(
+        AppSettings(temperatureUnit: TemperatureUnit.fahrenheit),
+      );
+      await pump(tester, DiveHeroHeader(dive: cold, units: fahrenheit));
+
+      expect(find.text('57.2°F'), findsOneWidget);
+    });
+
+    for (final locale in const [Locale('en'), Locale('de'), Locale('hu')]) {
+      testWidgets('fits a phone width in ${locale.languageCode}', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(320, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        const fahrenheit = UnitFormatter(
+          AppSettings(temperatureUnit: TemperatureUnit.fahrenheit),
+        );
+        await pump(
+          tester,
+          DiveHeroHeader(
+            dive: cold.copyWith(maxDepth: 112.4, clearWaterTemp: true),
+            units: fahrenheit,
+            runtimeText: '245 min',
+            bottomTimeText: '38 min',
+            profileMinimumTemp: 12.5,
+          ),
+          locale: locale,
+        );
+
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
+
+  group('cover photo (issue #2023)', () {
+    final covered = dive.copyWith(coverMediaId: 'm1');
+
+    testWidgets('no cover renders the hero as before', (tester) async {
+      await pump(tester, DiveHeroHeader(dive: dive, units: units));
+      expect(find.byType(CoverBand), findsNothing);
+    });
+
+    testWidgets('a cover band sits above the stats', (tester) async {
+      await pump(
+        tester,
+        DiveHeroHeader(dive: covered, units: units),
+        cover: testMediaItem(id: 'm1', diveId: 'd1'),
+      );
+      await tester.pump();
+      expect(find.byType(CoverBand), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byType(CoverBand)).dy,
+        lessThan(tester.getTopLeft(find.text('Shark Point')).dy),
+      );
+      // The title row keeps the dive's name: shown once.
+      expect(find.text('Shark Point'), findsOneWidget);
+    });
+
+    testWidgets('a cover that no longer qualifies shows no band', (
+      tester,
+    ) async {
+      await pump(tester, DiveHeroHeader(dive: covered, units: units));
+      await tester.pump();
+      expect(find.byType(CoverBand), findsNothing);
     });
   });
 }

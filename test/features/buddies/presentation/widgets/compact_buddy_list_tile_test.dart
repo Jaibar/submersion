@@ -104,7 +104,7 @@ void main() {
       expect(find.byIcon(Icons.star_border), findsNothing);
     });
 
-    testWidgets('tapping the star writes nothing and opens the buddy', (
+    testWidgets('a tap on the star opens the row (issue #6081)', (
       tester,
     ) async {
       final notifier = FakeBuddyListNotifier();
@@ -115,18 +115,36 @@ void main() {
             ...await _overrides(),
             buddyListNotifierProvider.overrideWith((ref) => notifier),
           ],
-          child: CompactBuddyListTile(entry: _entry, onTap: () => rowTaps++),
+          child: CompactBuddyListTile(
+            entry: BuddyWithDiveCount(
+              buddy: _entry.buddy.copyWith(isFavorite: true),
+              diveCount: _entry.diveCount,
+            ),
+            onTap: () => rowTaps++,
+          ),
         ),
       );
       await tester.pump();
 
-      await tester.tap(find.byIcon(Icons.star_border));
+      await tester.tap(find.byIcon(Icons.star));
       await tester.pump();
 
-      // The star only shows the favourite (issue #4527, plan 12): a tap
-      // on it is the row's.
-      expect(notifier.calls, isEmpty);
       expect(rowTaps, 1);
+      expect(notifier.calls, isEmpty);
+    });
+
+    testWidgets('shows no star for a buddy that is no favorite '
+        '(issue #6081)', (tester) async {
+      await tester.pumpWidget(
+        testApp(
+          overrides: await _overrides(),
+          child: CompactBuddyListTile(entry: _entry, onTap: () {}),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byIcon(Icons.star_border), findsNothing);
+      expect(find.byIcon(Icons.star), findsNothing);
     });
   });
 

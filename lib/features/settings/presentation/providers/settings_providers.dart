@@ -7,6 +7,7 @@ import 'package:submersion/core/built_ins/built_in_catalog.dart';
 import 'package:submersion/core/deco/schedule_policy.dart' show AirBreakPolicy;
 import 'package:submersion/core/constants/card_color.dart';
 import 'package:submersion/core/constants/dive_detail_layout.dart';
+import 'package:submersion/core/constants/dive_detail_section_defaults.dart';
 import 'package:submersion/core/constants/dive_detail_sections.dart';
 import 'package:submersion/core/constants/first_day_of_week.dart';
 import 'package:submersion/core/constants/equipment_detail_sections.dart';
@@ -16,10 +17,12 @@ import 'package:submersion/core/constants/o2_cell_unit.dart';
 import 'package:submersion/core/constants/site_detail_sections.dart';
 import 'package:submersion/core/constants/place_name_language.dart';
 import 'package:submersion/core/domain/visibility/visibility_scale.dart';
+import 'package:submersion/core/domain/visibility/visibility_scales.dart';
 import 'package:submersion/core/utils/coordinates/coordinate_format.dart';
 import 'package:submersion/core/utils/currency.dart';
 import 'package:submersion/core/utils/log_failure.dart';
 import 'package:submersion/core/utils/unit_formatter_settings.dart';
+import 'package:submersion/core/view_only/view_only_mode.dart';
 import 'package:submersion/features/dive_sites/domain/matching/site_match_sensitivity.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/theme/app_theme_preset.dart';
@@ -39,12 +42,14 @@ import 'package:submersion/features/planner/domain/entities/dive_plan.dart'
     show TurnPressureRule;
 import 'package:submersion/features/dive_log/presentation/profile_colors/profile_metric.dart';
 import 'package:submersion/features/dive_log/presentation/profile_colors/profile_metric_color_overrides.dart';
+import 'package:submersion/features/pre_dive/domain/checklist_recheck_pause.dart';
 import 'package:submersion/features/safety/domain/services/no_fly_service.dart';
 import 'package:submersion/core/constants/enums.dart';
 import 'package:submersion/core/constants/gas_model.dart';
 import 'package:submersion/core/constants/gas_consumption_display.dart';
 import 'package:submersion/core/constants/units.dart';
 import 'package:submersion/core/deco/entities/cns_calculation_method.dart';
+import 'package:submersion/core/deco/entities/setpoint_stage.dart';
 import 'package:submersion/core/presentation/startup_brightness.dart';
 import 'package:submersion/core/presentation/startup_theme.dart';
 import 'package:submersion/core/services/logger_service.dart';
@@ -54,7 +59,9 @@ import 'package:submersion/features/dive_3d/domain/spatial/seascape_appearance.d
 import 'package:submersion/features/dive_log/presentation/widgets/tissue_color_schemes.dart';
 import 'package:submersion/features/settings/data/repositories/app_settings_repository.dart';
 import 'package:submersion/features/settings/data/repositories/diver_settings_repository.dart';
+import 'package:submersion/features/settings/data/view_only_settings_overlay.dart';
 import 'package:submersion/features/settings/domain/list_arrangements.dart';
+import 'package:submersion/features/species_id/domain/entities/naming_level.dart';
 
 /// Which cylinders the simulated (ideal) ascent may breathe.
 enum AscentGasSet {
@@ -83,6 +90,13 @@ class SettingsKeys {
   static const String healthMetricsDiver = 'health_metrics_diver';
   static const String healthImportWatermark = 'health_import_watermark_ms';
   static const String healthReviewAnnounced = 'health_review_announced';
+  // Save dives to Apple Health (issue #2931), device-local: the diver the
+  // switch is bound to, and the first day it saves, as wall-clock-UTC millis.
+  static const String healthExportDiver = 'health_export_diver';
+  static const String healthExportSince = 'health_export_since_ms';
+  // Which dives this device saved to Apple Health (issue #2931): a JSON map
+  // of dive id to workout and sync version.
+  static const String healthExportRecords = 'health_export_records';
   // Device-local: remind about drafts left waiting for a download.
   static const String draftDownloadReminder = 'draft_download_reminder';
   // Firmware update checks (issue #5104), device-local: whether this device
@@ -127,17 +141,32 @@ class SettingsKeys {
   static const String speciesIdDownloadPromptDismissed =
       'species_id_download_prompt_dismissed';
 
+  /// Device-local: when this device last read the published model pack's
+  /// manifest in the background, in milliseconds since the epoch (issue
+  /// #5448). Read at most once a day.
+  static const String speciesPackLastCheck = 'species_pack_last_check';
+
   /// Device-local: when such a tag logs its dive's sighting, by
   /// `SightingTiming` name (issue #4727).
   static const String speciesIdSightingTiming = 'species_id_sighting_timing';
 
-  /// Device-local: how sure the app must be before it names a fish, a
-  /// naming level's id (issue #4721).
+  /// How sure the app must be before it names a fish, a naming level's id
+  /// (issue #4721). Per-diver (synced) since v456 (issue #5844): this pref is
+  /// the store while no diver exists, and the value a diver row that has
+  /// never held one adopts.
   static const String marineLifeNamingLevel = 'species_id_naming_level';
 
   /// Device-local: the most animals one photo or video frame yields, in
   /// place of the model's own (issue #5179). Unset reads as the model's.
   static const String speciesIdBoxLimit = 'species_id_box_limit';
+
+  /// Device-local: when a video from Immich or a Synology shared album opens
+  /// at its original, by `PlayOriginals` name (issue #6158). Unset is never.
+  static const String playOriginals = 'play_originals';
+
+  /// Device-local: whether Analyse reads such a video's original (issue
+  /// #6158). Unset reads the smaller copy.
+  static const String scanVideosAtOriginal = 'scan_videos_at_original';
 
   /// What the viewer draws over photos and videos for the animals found
   /// (issue #4825): names, allLife or off. Unset reads as names.
@@ -222,6 +251,8 @@ class SettingsKeys {
   // Whether the isobaric counterdiffusion overlay shows every range or only
   // the flagged ones (device-local viewing preference, issue #4530).
   static const String counterdiffusionShowAll = 'counterdiffusion_show_all';
+  // Whether the app gives haptic feedback (device-local, issue #5715).
+  static const String hapticFeedbackEnabled = 'haptic_feedback_enabled';
 
   // Perdix-style media overlay preferences (device-local, stored directly in
   // SharedPreferences rather than per-diver in the DB).
@@ -235,6 +266,7 @@ class SettingsKeys {
   static const String overlayExportFace = 'overlay_export_face';
   static const String overlayExportProfile = 'overlay_export_profile';
   static const String overlayExportSpecies = 'overlay_export_species';
+  static const String overlayExportDivers = 'overlay_export_divers';
   static const String overlayExportSize = 'overlay_export_size';
   static const String overlayExportResolution = 'overlay_export_resolution';
   static const String overlayExportFaceX = 'overlay_export_face_x';
@@ -250,6 +282,21 @@ class SettingsKeys {
 }
 
 /// App settings state
+/// The salt scale is what the others fall back to, so it has no "Same as
+/// salt" (issue #5212).
+void _checkVisibilityScalePreset(
+  WaterType waterType,
+  VisibilityScalePreset? preset,
+) {
+  if (waterType == WaterType.salt && preset == null) {
+    throw ArgumentError.value(
+      preset,
+      'preset',
+      'the salt scale has no "Same as salt"',
+    );
+  }
+}
+
 class AppSettings implements UnitFormatterSettings {
   @override
   final DepthUnit depthUnit;
@@ -307,6 +354,24 @@ class AppSettings implements UnitFormatterSettings {
   final double? visibilityScaleGoodM;
   final double? visibilityScaleModerateM;
 
+  /// The fresh water visibility scale (v424, issue #5212). Null is "Same as
+  /// salt": fresh dives read on the salt scale above.
+  final VisibilityScalePreset? visibilityScaleFreshPreset;
+
+  /// Custom fresh water thresholds in meters, used only when
+  /// [visibilityScaleFreshPreset] is [VisibilityScalePreset.custom]; kept
+  /// while another preset is active so Custom restores them.
+  final double? visibilityScaleFreshExcellentM;
+  final double? visibilityScaleFreshGoodM;
+  final double? visibilityScaleFreshModerateM;
+
+  /// The brackish water visibility scale (v424, issue #5212). Null is "Same
+  /// as salt".
+  final VisibilityScalePreset? visibilityScaleBrackishPreset;
+  final double? visibilityScaleBrackishExcellentM;
+  final double? visibilityScaleBrackishGoodM;
+  final double? visibilityScaleBrackishModerateM;
+
   /// How GPS coordinates are rendered and entered.
   ///
   /// Presentational only: coordinates are always stored as decimal degrees,
@@ -314,17 +379,81 @@ class AppSettings implements UnitFormatterSettings {
   @override
   final CoordinateFormat coordinateFormat;
 
-  /// The resolved scale for the current preference.
+  /// The resolved salt scale, which also labels dives of unknown water
+  /// type. Private so every reader goes through [visibilityScales] and says
+  /// which water it means (issue #5212).
   ///
   /// Custom values that are absent or invalid degrade to tropical rather than
   /// producing an unreachable band, so a corrupt preference falls back to the
   /// pre-v144 behaviour instead of rendering nonsense.
-  VisibilityScale get visibilityScale => VisibilityScale.forPreset(
+  VisibilityScale get _saltVisibilityScale => VisibilityScale.forPreset(
     visibilityScalePreset,
     excellentM: visibilityScaleExcellentM,
     goodM: visibilityScaleGoodM,
     moderateM: visibilityScaleModerateM,
   );
+
+  /// These settings with [waterType]'s visibility scale set (issue #5212).
+  ///
+  /// A null [preset] is "Same as salt", which only fresh and brackish water
+  /// have. Thresholds left null keep their stored values, so a custom scale
+  /// survives a trip through a named preset.
+  AppSettings withVisibilityScale({
+    WaterType waterType = WaterType.salt,
+    required VisibilityScalePreset? preset,
+    double? excellentM,
+    double? goodM,
+    double? moderateM,
+  }) {
+    _checkVisibilityScalePreset(waterType, preset);
+    return switch (waterType) {
+      WaterType.salt => copyWith(
+        visibilityScalePreset: preset,
+        visibilityScaleExcellentM: excellentM,
+        visibilityScaleGoodM: goodM,
+        visibilityScaleModerateM: moderateM,
+      ),
+      WaterType.fresh => copyWith(
+        visibilityScaleFreshPreset: preset,
+        clearVisibilityScaleFreshPreset: preset == null,
+        visibilityScaleFreshExcellentM: excellentM,
+        visibilityScaleFreshGoodM: goodM,
+        visibilityScaleFreshModerateM: moderateM,
+      ),
+      WaterType.brackish => copyWith(
+        visibilityScaleBrackishPreset: preset,
+        clearVisibilityScaleBrackishPreset: preset == null,
+        visibilityScaleBrackishExcellentM: excellentM,
+        visibilityScaleBrackishGoodM: goodM,
+        visibilityScaleBrackishModerateM: moderateM,
+      ),
+    };
+  }
+
+  /// The scale for each water type (issue #5212). The salt scale also
+  /// labels dives of unknown water type; fresh and brackish follow it until
+  /// the diver sets their own.
+  VisibilityScales get visibilityScales {
+    final salt = _saltVisibilityScale;
+    return VisibilityScales(
+      salt: salt,
+      fresh: VisibilityScales.resolveOverride(
+        salt: salt,
+        preset: visibilityScaleFreshPreset,
+        excellentM: visibilityScaleFreshExcellentM,
+        goodM: visibilityScaleFreshGoodM,
+        moderateM: visibilityScaleFreshModerateM,
+      ),
+      brackish: VisibilityScales.resolveOverride(
+        salt: salt,
+        preset: visibilityScaleBrackishPreset,
+        excellentM: visibilityScaleBrackishExcellentM,
+        goodM: visibilityScaleBrackishGoodM,
+        moderateM: visibilityScaleBrackishModerateM,
+      ),
+    );
+  }
+
   @override
   final TimeFormat timeFormat;
   @override
@@ -358,6 +487,11 @@ class AppSettings implements UnitFormatterSettings {
   final double defaultStartPressure;
   final String? defaultTankPreset;
   final bool applyDefaultTankToImports;
+
+  /// Whether choosing a cylinder size in the tank editor fills in the
+  /// regulator last used with it (issue #5569). Off leaves the field for the
+  /// diver to fill in.
+  final bool suggestRegulatorFromLastDive;
 
   /// Built-in tank preset slugs hidden from the pickers (issue #2305). The
   /// Tank Presets page still lists them, import matching still uses them.
@@ -422,6 +556,11 @@ class AppSettings implements UnitFormatterSettings {
   /// #3793).
   final double ccrSetpointSwitchDepth;
 
+  /// The setpoints a CCR plan's loop rises to on the ascent, each from its
+  /// own depth up, deepest first, unless the plan sets its own (issue
+  /// #5923). Empty = none.
+  final List<SetpointStage> ccrAscentSetpointStages;
+
   /// ppO2 a CCR diluent may reach on a flush, which sets its MOD.
   @override
   final double ccrDiluentModPpO2;
@@ -471,6 +610,10 @@ class AppSettings implements UnitFormatterSettings {
   /// Stretches with no dives longer than this collapse into a break on the
   /// trend charts (issue #3251).
   final TrendGapThreshold trendGapThreshold;
+
+  /// How long a strict-order checklist run may sit before the diver is asked
+  /// to confirm the last ticked step (issue #6075).
+  final ChecklistRecheckPause checklistRecheckPause;
 
   /// The statuses the Equipment list shows with no filter set (issue
   /// #2628). Never empty.
@@ -596,8 +739,24 @@ class AppSettings implements UnitFormatterSettings {
   /// Which map tile style to use
   final MapStyle mapStyle;
 
-  /// How aggressively downloaded dives are auto-matched to sites.
+  /// Whether maps with a layers menu draw OpenSeaMap seamarks (issue #5356).
+  final bool mapSeamarks;
+
+  /// Whether maps with a layers menu draw NOAA charts, US waters only
+  /// (issue #5356).
+  final bool mapNoaaCharts;
+
+  /// How aggressively downloaded dives are auto-matched to sites. Its inner
+  /// radius is also how far [autoAssignSiteOnDownload] reaches.
   final SiteMatchSensitivity siteMatchSensitivity;
+
+  /// Whether a dive computer download links each new dive without a site to
+  /// the nearest own site within the matching distance (issue #5967).
+  final bool autoAssignSiteOnDownload;
+
+  /// Whether that link may use the phone's position for a dive that ended
+  /// in the last hours and has no dive computer GPS (issue #5967).
+  final bool usePhoneLocationForSite;
 
   /// Whether an import reads cylinder end pressure at the moment of surfacing
   /// rather than at the end of the recording (issue #1092).
@@ -650,6 +809,13 @@ class AppSettings implements UnitFormatterSettings {
 
   /// The flags of each trip's countries (issue #5001).
   final bool showTripCountryFlags;
+
+  /// Whether a trip with no chosen cover shows one of its own photos at the
+  /// top of its page (issue #6062).
+  final bool autoTripCover;
+
+  /// A flag beside each dive center's location (issue #5333).
+  final bool showDiveCenterCountryFlags;
 
   // Dive profile marker settings
   /// Show max depth marker on dive profile chart
@@ -747,9 +913,21 @@ class AppSettings implements UnitFormatterSettings {
   /// computer such as the Halcyon Symbios logs (issue #5098).
   final bool defaultShowTrim;
 
+  /// Default visibility of the deco zone line on the dive profile and the
+  /// planner's graph (issue #5275).
+  final bool defaultShowDecoZone;
+
   /// The dive types this diver starred, listed first in the dive type
   /// pickers (issue #4413). Ids that match no type are ignored.
   final Set<String> favouriteDiveTypeIds;
+
+  /// This diver's own order of dive types, as dive type ids (issue #5418).
+  /// Null means alphabetical by the name shown on screen.
+  final List<String>? diveTypeOrder;
+
+  /// This diver's own order of dive roles, as dive role ids (issue #5581).
+  /// Null means the default order: built-in roles, then custom ones.
+  final List<String>? diveRoleOrder;
 
   /// Whether synthesized ("(est.)") tank pressure lines are drawn on the dive
   /// profile at all. Off means the estimate is never built, so no legend chip,
@@ -849,6 +1027,12 @@ class AppSettings implements UnitFormatterSettings {
   /// Ordered list of dive detail section visibility preferences
   final List<DiveDetailSectionConfig> diveDetailSections;
 
+  /// Whether the diver arranged [diveDetailSections] themselves (issue
+  /// #5940). Read from the saved flag, or worked out from an order that is
+  /// none of the shipped defaults; while false the page follows the current
+  /// default order. See `resolveDiveDetailOrder`.
+  final bool diveDetailOrderCustomised;
+
   /// How the dive detail page arranges the sections it shows.
   final DiveDetailLayout diveDetailLayout;
 
@@ -900,6 +1084,13 @@ class AppSettings implements UnitFormatterSettings {
   /// Per-diver (synced) since v389.
   final bool profileZoomTimeOnly;
 
+  /// How readily marine life identification suggests a species: a
+  /// `NamingLevel` id, or null while the diver has never chosen one, which
+  /// reads as the default level. Per-diver (synced) since v456 (issue
+  /// #5844): as a per-device pref it let two synced devices name, and count
+  /// to review, different species.
+  final String? marineLifeNamingLevel;
+
   /// The Zoom choice the two flags above stand for.
   ProfileZoomMode get profileZoomMode => ProfileZoomMode.fromFlags(
     timeOnly: profileZoomTimeOnly,
@@ -914,6 +1105,10 @@ class AppSettings implements UnitFormatterSettings {
   /// Whether the isobaric counterdiffusion overlay draws every range rather
   /// than only the flagged ones. Device-local (issue #4530).
   final bool counterdiffusionShowAll;
+
+  /// Whether the app gives haptic feedback on iOS and Android. Device-local:
+  /// it is about the phone in hand, not the diver (issue #5715).
+  final bool hapticFeedbackEnabled;
 
   /// Perdix-style media overlay: shown over photos/videos when enabled.
   /// Device-local, not per-diver.
@@ -957,6 +1152,14 @@ class AppSettings implements UnitFormatterSettings {
     this.visibilityScaleExcellentM,
     this.visibilityScaleGoodM,
     this.visibilityScaleModerateM,
+    this.visibilityScaleFreshPreset,
+    this.visibilityScaleFreshExcellentM,
+    this.visibilityScaleFreshGoodM,
+    this.visibilityScaleFreshModerateM,
+    this.visibilityScaleBrackishPreset,
+    this.visibilityScaleBrackishExcellentM,
+    this.visibilityScaleBrackishGoodM,
+    this.visibilityScaleBrackishModerateM,
     this.coordinateFormat = CoordinateFormat.decimalDegrees,
     this.timeFormat = TimeFormat.twelveHour,
     this.dateFormat = DateFormatPreference.mmmDYYYY,
@@ -973,6 +1176,7 @@ class AppSettings implements UnitFormatterSettings {
     this.defaultStartPressure = 200.0,
     this.defaultTankPreset = 'al80',
     this.applyDefaultTankToImports = false,
+    this.suggestRegulatorFromLastDive = true,
     this.hiddenTankPresetIds = const {},
     this.hiddenBuiltInIds = const {},
     // Decompression defaults
@@ -989,6 +1193,7 @@ class AppSettings implements UnitFormatterSettings {
     this.ccrSetpointLow = 0.7,
     this.ccrSetpointHigh = 1.3,
     this.ccrSetpointSwitchDepth = 10.0,
+    this.ccrAscentSetpointStages = const [],
     this.ccrDiluentModPpO2 = 1.6,
     this.cnsWarningThreshold = 80,
     this.ascentRateWarning = 9.0,
@@ -1005,6 +1210,7 @@ class AppSettings implements UnitFormatterSettings {
     this.conditionDisabledRules = const {},
     this.insightsMutedObservationRules = const {},
     this.trendGapThreshold = TrendGapThreshold.year1,
+    this.checklistRecheckPause = ChecklistRecheckPause.defaultValue,
     this.equipmentDefaultStatuses = factoryDefaultEquipmentStatuses,
     this.profileMetricColors = ProfileMetricColorOverrides.none,
     this.listArrangements = ListArrangements.none,
@@ -1042,7 +1248,13 @@ class AppSettings implements UnitFormatterSettings {
     this.certificationListViewMode = ListViewMode.detailed,
     this.courseListViewMode = ListViewMode.detailed,
     this.mapStyle = MapStyle.openStreetMap,
-    this.siteMatchSensitivity = SiteMatchSensitivity.balanced,
+    this.mapSeamarks = false,
+    this.mapNoaaCharts = false,
+    // Strict since issue #5967: its inner radius is how far the automatic
+    // site link reaches. A stored value is kept as it is.
+    this.siteMatchSensitivity = SiteMatchSensitivity.strict,
+    this.autoAssignSiteOnDownload = true,
+    this.usePhoneLocationForSite = true,
     this.trimTankPressureAtSurfacing = true,
     this.cardColorGradientPreset = 'ocean',
     this.cardColorGradientStart,
@@ -1058,6 +1270,8 @@ class AppSettings implements UnitFormatterSettings {
     this.showDiveCountryFlags = true,
     this.showBuddyCountryFlags = true,
     this.showTripCountryFlags = true,
+    this.autoTripCover = true,
+    this.showDiveCenterCountryFlags = true,
     // Dive profile marker defaults
     this.showMaxDepthMarker = true,
     this.showPressureThresholdMarkers = false,
@@ -1091,7 +1305,10 @@ class AppSettings implements UnitFormatterSettings {
     this.defaultShowAveloGasRemaining = false,
     this.defaultShowComputerRmv = false,
     this.defaultShowTrim = false,
+    this.defaultShowDecoZone = false,
     this.favouriteDiveTypeIds = const {},
+    this.diveTypeOrder,
+    this.diveRoleOrder,
     this.defaultShowEstimatedTankPressure = true,
     this.defaultShowAscentRateLine = false,
     // Notification defaults
@@ -1139,6 +1356,7 @@ class AppSettings implements UnitFormatterSettings {
     this.showDetailsPaneCertifications = false,
     this.showDetailsPaneCourses = false,
     this.diveDetailSections = DiveDetailSectionConfig.defaultSections,
+    this.diveDetailOrderCustomised = false,
     this.diveDetailLayout = DiveDetailLayout.detailed,
     this.siteDetailSections = SiteDetailSectionConfig.defaultSections,
     this.siteDetailLayout = DiveDetailLayout.detailed,
@@ -1151,8 +1369,10 @@ class AppSettings implements UnitFormatterSettings {
     this.homeQuickActionsPlaced = false,
     this.profileMetricsFollowViewport = false,
     this.profileZoomTimeOnly = false,
+    this.marineLifeNamingLevel,
     this.o2CellUnit = O2CellUnit.ppO2,
     this.counterdiffusionShowAll = false,
+    this.hapticFeedbackEnabled = true,
     this.perdixOverlayEnabled = false,
     this.perdixOverlayX,
     this.perdixOverlayY,
@@ -1193,9 +1413,6 @@ class AppSettings implements UnitFormatterSettings {
   double get gfLowDecimal => gfLow / 100.0;
   double get gfHighDecimal => gfHigh / 100.0;
 
-  /// Gradient factor string representation (e.g., "30/70")
-  String get gfDisplay => '$gfLow/$gfHigh';
-
   AppSettings copyWith({
     DepthUnit? depthUnit,
     TemperatureUnit? temperatureUnit,
@@ -1213,6 +1430,16 @@ class AppSettings implements UnitFormatterSettings {
     double? visibilityScaleExcellentM,
     double? visibilityScaleGoodM,
     double? visibilityScaleModerateM,
+    VisibilityScalePreset? visibilityScaleFreshPreset,
+    bool clearVisibilityScaleFreshPreset = false,
+    double? visibilityScaleFreshExcellentM,
+    double? visibilityScaleFreshGoodM,
+    double? visibilityScaleFreshModerateM,
+    VisibilityScalePreset? visibilityScaleBrackishPreset,
+    bool clearVisibilityScaleBrackishPreset = false,
+    double? visibilityScaleBrackishExcellentM,
+    double? visibilityScaleBrackishGoodM,
+    double? visibilityScaleBrackishModerateM,
     CoordinateFormat? coordinateFormat,
     TimeFormat? timeFormat,
     DateFormatPreference? dateFormat,
@@ -1230,6 +1457,7 @@ class AppSettings implements UnitFormatterSettings {
     String? defaultTankPreset,
     bool clearDefaultTankPreset = false,
     bool? applyDefaultTankToImports,
+    bool? suggestRegulatorFromLastDive,
     Set<String>? hiddenTankPresetIds,
     Map<String, Set<String>>? hiddenBuiltInIds,
     int? gfLow,
@@ -1245,6 +1473,7 @@ class AppSettings implements UnitFormatterSettings {
     double? ccrSetpointLow,
     double? ccrSetpointHigh,
     double? ccrSetpointSwitchDepth,
+    List<SetpointStage>? ccrAscentSetpointStages,
     double? ccrDiluentModPpO2,
     int? cnsWarningThreshold,
     double? ascentRateWarning,
@@ -1261,6 +1490,7 @@ class AppSettings implements UnitFormatterSettings {
     Set<String>? conditionDisabledRules,
     Set<String>? insightsMutedObservationRules,
     TrendGapThreshold? trendGapThreshold,
+    ChecklistRecheckPause? checklistRecheckPause,
     Set<EquipmentStatus>? equipmentDefaultStatuses,
     ProfileMetricColorOverrides? profileMetricColors,
     ListArrangements? listArrangements,
@@ -1297,7 +1527,11 @@ class AppSettings implements UnitFormatterSettings {
     ListViewMode? certificationListViewMode,
     ListViewMode? courseListViewMode,
     MapStyle? mapStyle,
+    bool? mapSeamarks,
+    bool? mapNoaaCharts,
     SiteMatchSensitivity? siteMatchSensitivity,
+    bool? autoAssignSiteOnDownload,
+    bool? usePhoneLocationForSite,
     bool? trimTankPressureAtSurfacing,
     String? cardColorGradientPreset,
     int? cardColorGradientStart,
@@ -1315,6 +1549,8 @@ class AppSettings implements UnitFormatterSettings {
     bool? showDiveCountryFlags,
     bool? showBuddyCountryFlags,
     bool? showTripCountryFlags,
+    bool? autoTripCover,
+    bool? showDiveCenterCountryFlags,
     bool? showMaxDepthMarker,
     bool? showPressureThresholdMarkers,
     bool? pinProfileOnScroll,
@@ -1346,7 +1582,12 @@ class AppSettings implements UnitFormatterSettings {
     bool? defaultShowAveloGasRemaining,
     bool? defaultShowComputerRmv,
     bool? defaultShowTrim,
+    bool? defaultShowDecoZone,
     Set<String>? favouriteDiveTypeIds,
+    List<String>? diveTypeOrder,
+    bool clearDiveTypeOrder = false,
+    List<String>? diveRoleOrder,
+    bool clearDiveRoleOrder = false,
     bool? defaultShowEstimatedTankPressure,
     bool? defaultShowAscentRateLine,
     bool? notificationsEnabled,
@@ -1398,6 +1639,7 @@ class AppSettings implements UnitFormatterSettings {
     bool? showDetailsPaneCourses,
     List<DiveDetailSectionConfig>? diveDetailSections,
     bool clearDiveDetailSections = false,
+    bool? diveDetailOrderCustomised,
     DiveDetailLayout? diveDetailLayout,
     List<SiteDetailSectionConfig>? siteDetailSections,
     bool clearSiteDetailSections = false,
@@ -1412,8 +1654,10 @@ class AppSettings implements UnitFormatterSettings {
     bool? homeQuickActionsPlaced,
     bool? profileMetricsFollowViewport,
     bool? profileZoomTimeOnly,
+    String? marineLifeNamingLevel,
     O2CellUnit? o2CellUnit,
     bool? counterdiffusionShowAll,
+    bool? hapticFeedbackEnabled,
     bool? perdixOverlayEnabled,
     double? perdixOverlayX,
     double? perdixOverlayY,
@@ -1444,6 +1688,26 @@ class AppSettings implements UnitFormatterSettings {
       visibilityScaleGoodM: visibilityScaleGoodM ?? this.visibilityScaleGoodM,
       visibilityScaleModerateM:
           visibilityScaleModerateM ?? this.visibilityScaleModerateM,
+      visibilityScaleFreshPreset: clearVisibilityScaleFreshPreset
+          ? null
+          : visibilityScaleFreshPreset ?? this.visibilityScaleFreshPreset,
+      visibilityScaleFreshExcellentM:
+          visibilityScaleFreshExcellentM ?? this.visibilityScaleFreshExcellentM,
+      visibilityScaleFreshGoodM:
+          visibilityScaleFreshGoodM ?? this.visibilityScaleFreshGoodM,
+      visibilityScaleFreshModerateM:
+          visibilityScaleFreshModerateM ?? this.visibilityScaleFreshModerateM,
+      visibilityScaleBrackishPreset: clearVisibilityScaleBrackishPreset
+          ? null
+          : visibilityScaleBrackishPreset ?? this.visibilityScaleBrackishPreset,
+      visibilityScaleBrackishExcellentM:
+          visibilityScaleBrackishExcellentM ??
+          this.visibilityScaleBrackishExcellentM,
+      visibilityScaleBrackishGoodM:
+          visibilityScaleBrackishGoodM ?? this.visibilityScaleBrackishGoodM,
+      visibilityScaleBrackishModerateM:
+          visibilityScaleBrackishModerateM ??
+          this.visibilityScaleBrackishModerateM,
       coordinateFormat: coordinateFormat ?? this.coordinateFormat,
       timeFormat: timeFormat ?? this.timeFormat,
       dateFormat: dateFormat ?? this.dateFormat,
@@ -1463,6 +1727,8 @@ class AppSettings implements UnitFormatterSettings {
           : (defaultTankPreset ?? this.defaultTankPreset),
       applyDefaultTankToImports:
           applyDefaultTankToImports ?? this.applyDefaultTankToImports,
+      suggestRegulatorFromLastDive:
+          suggestRegulatorFromLastDive ?? this.suggestRegulatorFromLastDive,
       hiddenTankPresetIds: hiddenTankPresetIds ?? this.hiddenTankPresetIds,
       hiddenBuiltInIds: hiddenBuiltInIds ?? this.hiddenBuiltInIds,
       gfLow: gfLow ?? this.gfLow,
@@ -1479,6 +1745,8 @@ class AppSettings implements UnitFormatterSettings {
       ccrSetpointHigh: ccrSetpointHigh ?? this.ccrSetpointHigh,
       ccrSetpointSwitchDepth:
           ccrSetpointSwitchDepth ?? this.ccrSetpointSwitchDepth,
+      ccrAscentSetpointStages:
+          ccrAscentSetpointStages ?? this.ccrAscentSetpointStages,
       ccrDiluentModPpO2: ccrDiluentModPpO2 ?? this.ccrDiluentModPpO2,
       cnsWarningThreshold: cnsWarningThreshold ?? this.cnsWarningThreshold,
       ascentRateWarning: ascentRateWarning ?? this.ascentRateWarning,
@@ -1501,6 +1769,8 @@ class AppSettings implements UnitFormatterSettings {
       insightsMutedObservationRules:
           insightsMutedObservationRules ?? this.insightsMutedObservationRules,
       trendGapThreshold: trendGapThreshold ?? this.trendGapThreshold,
+      checklistRecheckPause:
+          checklistRecheckPause ?? this.checklistRecheckPause,
       equipmentDefaultStatuses:
           equipmentDefaultStatuses ?? this.equipmentDefaultStatuses,
       profileMetricColors: profileMetricColors ?? this.profileMetricColors,
@@ -1544,7 +1814,13 @@ class AppSettings implements UnitFormatterSettings {
           certificationListViewMode ?? this.certificationListViewMode,
       courseListViewMode: courseListViewMode ?? this.courseListViewMode,
       mapStyle: mapStyle ?? this.mapStyle,
+      mapSeamarks: mapSeamarks ?? this.mapSeamarks,
+      mapNoaaCharts: mapNoaaCharts ?? this.mapNoaaCharts,
       siteMatchSensitivity: siteMatchSensitivity ?? this.siteMatchSensitivity,
+      autoAssignSiteOnDownload:
+          autoAssignSiteOnDownload ?? this.autoAssignSiteOnDownload,
+      usePhoneLocationForSite:
+          usePhoneLocationForSite ?? this.usePhoneLocationForSite,
       trimTankPressureAtSurfacing:
           trimTankPressureAtSurfacing ?? this.trimTankPressureAtSurfacing,
       cardColorGradientPreset:
@@ -1571,6 +1847,9 @@ class AppSettings implements UnitFormatterSettings {
       showBuddyCountryFlags:
           showBuddyCountryFlags ?? this.showBuddyCountryFlags,
       showTripCountryFlags: showTripCountryFlags ?? this.showTripCountryFlags,
+      autoTripCover: autoTripCover ?? this.autoTripCover,
+      showDiveCenterCountryFlags:
+          showDiveCenterCountryFlags ?? this.showDiveCenterCountryFlags,
       showMaxDepthMarker: showMaxDepthMarker ?? this.showMaxDepthMarker,
       showPressureThresholdMarkers:
           showPressureThresholdMarkers ?? this.showPressureThresholdMarkers,
@@ -1614,7 +1893,14 @@ class AppSettings implements UnitFormatterSettings {
       defaultShowComputerRmv:
           defaultShowComputerRmv ?? this.defaultShowComputerRmv,
       defaultShowTrim: defaultShowTrim ?? this.defaultShowTrim,
+      defaultShowDecoZone: defaultShowDecoZone ?? this.defaultShowDecoZone,
       favouriteDiveTypeIds: favouriteDiveTypeIds ?? this.favouriteDiveTypeIds,
+      diveTypeOrder: clearDiveTypeOrder
+          ? null
+          : (diveTypeOrder ?? this.diveTypeOrder),
+      diveRoleOrder: clearDiveRoleOrder
+          ? null
+          : (diveRoleOrder ?? this.diveRoleOrder),
       defaultShowEstimatedTankPressure:
           defaultShowEstimatedTankPressure ??
           this.defaultShowEstimatedTankPressure,
@@ -1695,6 +1981,10 @@ class AppSettings implements UnitFormatterSettings {
       diveDetailSections: clearDiveDetailSections
           ? DiveDetailSectionConfig.defaultSections
           : (diveDetailSections ?? this.diveDetailSections),
+      // Reset to default hands the order back to the default.
+      diveDetailOrderCustomised: clearDiveDetailSections
+          ? false
+          : (diveDetailOrderCustomised ?? this.diveDetailOrderCustomised),
       diveDetailLayout: diveDetailLayout ?? this.diveDetailLayout,
       siteDetailSections: clearSiteDetailSections
           ? SiteDetailSectionConfig.defaultSections
@@ -1713,9 +2003,13 @@ class AppSettings implements UnitFormatterSettings {
       profileMetricsFollowViewport:
           profileMetricsFollowViewport ?? this.profileMetricsFollowViewport,
       profileZoomTimeOnly: profileZoomTimeOnly ?? this.profileZoomTimeOnly,
+      marineLifeNamingLevel:
+          marineLifeNamingLevel ?? this.marineLifeNamingLevel,
       o2CellUnit: o2CellUnit ?? this.o2CellUnit,
       counterdiffusionShowAll:
           counterdiffusionShowAll ?? this.counterdiffusionShowAll,
+      hapticFeedbackEnabled:
+          hapticFeedbackEnabled ?? this.hapticFeedbackEnabled,
       perdixOverlayEnabled: perdixOverlayEnabled ?? this.perdixOverlayEnabled,
       perdixOverlayX: perdixOverlayX ?? this.perdixOverlayX,
       perdixOverlayY: perdixOverlayY ?? this.perdixOverlayY,
@@ -1934,6 +2228,18 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
 
   final bool _readOnly;
 
+  /// Whether the library's settings are only read: always in a pop-out, and
+  /// in a view-only browser (issue #4165), which may become one after this
+  /// notifier was built.
+  bool get _leavesRowAlone => _readOnly || ViewOnlyMode.instance.isActive;
+
+  ViewOnlySettingsOverlay get _overlay =>
+      ViewOnlySettingsOverlay(_ref.read(sharedPreferencesProvider));
+
+  /// [settings] with this browser's own choices over them in view only.
+  AppSettings _withOwnChoices(AppSettings settings) =>
+      ViewOnlyMode.instance.isActive ? _overlay.over(settings) : settings;
+
   /// Reads the diver's row and this device's prefs again, keeping [state]
   /// until the fresh load lands. For a desktop pop-out window (issue #5078)
   /// whose in-memory prefs the main window just replaced: a new notifier
@@ -2005,7 +2311,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         // Only an EARLIER load's settings need replacing. When none has
         // landed (a failed startup load) state already holds the defaults.
         if (_landedGeneration != 0) {
-          state = _withDeviceLocalPrefs(const AppSettings());
+          state = _withDeviceLocalPrefs(_withOwnChoices(const AppSettings()));
         }
       }
       rethrow;
@@ -2023,6 +2329,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     homeQuickActionsPlaced: state.homeQuickActionsPlaced,
     o2CellUnit: state.o2CellUnit,
     counterdiffusionShowAll: state.counterdiffusionShowAll,
+    hapticFeedbackEnabled: state.hapticFeedbackEnabled,
     perdixOverlayEnabled: state.perdixOverlayEnabled,
     perdixOverlayX: state.perdixOverlayX,
     perdixOverlayY: state.perdixOverlayY,
@@ -2105,12 +2412,16 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     );
     // The Time only zoom choice (v389, issue #5069) follows the same rule.
     final zoomTimeOnlyPref = prefs.getBool(SettingsKeys.profileZoomTimeOnly);
+    // The marine life naming level (v456, issue #5844) too.
+    final namingLevelPref = prefs.getString(SettingsKeys.marineLifeNamingLevel);
     final o2CellUnit = O2CellUnit.values.firstWhere(
       (u) => u.name == prefs.getString(SettingsKeys.o2CellUnit),
       orElse: () => O2CellUnit.ppO2,
     );
     final counterdiffusionShowAll =
         prefs.getBool(SettingsKeys.counterdiffusionShowAll) ?? false;
+    final hapticFeedbackEnabled =
+        prefs.getBool(SettingsKeys.hapticFeedbackEnabled) ?? true;
     final perdixOverlayEnabled =
         prefs.getBool(SettingsKeys.perdixOverlayEnabled) ?? false;
     final perdixOverlayX = prefs.getDouble(SettingsKeys.perdixOverlayX);
@@ -2126,7 +2437,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     if (diverId == null) {
       // No diver selected, use defaults
       _replaceBase(null);
-      state = AppSettings(
+      state = _withOwnChoices(const AppSettings()).copyWith(
         hiddenHomeChips: hiddenHomeChips,
         hiddenHomeCards: hiddenHomeCards,
         homePanelOrder: homePanelOrder,
@@ -2136,8 +2447,10 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         pscrRatio: pscrRatioPref ?? 100.0,
         profileMetricsFollowViewport: followViewportPref ?? false,
         profileZoomTimeOnly: zoomTimeOnlyPref ?? false,
+        marineLifeNamingLevel: namingLevelPref,
         o2CellUnit: o2CellUnit,
         counterdiffusionShowAll: counterdiffusionShowAll,
+        hapticFeedbackEnabled: hapticFeedbackEnabled,
         perdixOverlayEnabled: perdixOverlayEnabled,
         perdixOverlayX: perdixOverlayX,
         perdixOverlayY: perdixOverlayY,
@@ -2149,13 +2462,13 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       return;
     }
 
-    if (_readOnly) {
+    if (_leavesRowAlone) {
       // Read the row as it is: no adoption, no creation, no pref retired.
       final settings =
           await _repository.getSettingsForDiver(diverId) ?? const AppSettings();
       if (!_isCurrentLoad(generation)) return;
       _replaceBase(settings);
-      state = settings.copyWith(
+      state = _withOwnChoices(settings).copyWith(
         hiddenHomeChips: hiddenHomeChips,
         hiddenHomeCards: hiddenHomeCards,
         homePanelOrder: homePanelOrder,
@@ -2164,11 +2477,13 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         homeQuickActionsPlaced: homeQuickActionsPlaced,
         o2CellUnit: o2CellUnit,
         counterdiffusionShowAll: counterdiffusionShowAll,
+        hapticFeedbackEnabled: hapticFeedbackEnabled,
         perdixOverlayEnabled: perdixOverlayEnabled,
         perdixOverlayX: perdixOverlayX,
         perdixOverlayY: perdixOverlayY,
       );
       _landedGeneration = generation;
+      if (!_readOnly) await _writeCachedTheme(prefs);
       return;
     }
 
@@ -2195,15 +2510,24 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         zoomTimeOnlyPref != defaults.profileZoomTimeOnly
         ? zoomTimeOnlyPref
         : null;
+    // The pref was written only when the diver picked a level, but the
+    // default level is still not adopted: a forced write stamps the level's
+    // clock, and then this device's default would beat a level chosen on
+    // another device that upgraded first.
+    final namingLevelCandidate = namingLevelPref != NamingLevel.byDefault.id
+        ? namingLevelPref
+        : null;
     // Nothing to adopt (no pref, or only defaults): skip the row read.
     final unset =
         pscrRatioCandidate == null &&
             followViewportCandidate == null &&
-            zoomTimeOnlyCandidate == null
+            zoomTimeOnlyCandidate == null &&
+            namingLevelCandidate == null
         ? (
             pscrRatio: false,
             profileMetricsFollowViewport: false,
             profileZoomTimeOnly: false,
+            marineLifeNamingLevel: false,
           )
         : await _repository.unsetAdoptableColumns(diverId);
     final adoptPscrRatio = unset.pscrRatio ? pscrRatioCandidate : null;
@@ -2212,6 +2536,9 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         : null;
     final adoptZoomTimeOnly = unset.profileZoomTimeOnly
         ? zoomTimeOnlyCandidate
+        : null;
+    final adoptNamingLevel = unset.marineLifeNamingLevel
+        ? namingLevelCandidate
         : null;
 
     // Load settings from database
@@ -2223,12 +2550,14 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     final adopting =
         adoptPscrRatio != null ||
         adoptFollowViewport != null ||
-        adoptZoomTimeOnly != null;
+        adoptZoomTimeOnly != null ||
+        adoptNamingLevel != null;
     await _repository.adoptDeviceLocalValues(
       diverId,
       pscrRatio: adoptPscrRatio,
       profileMetricsFollowViewport: adoptFollowViewport,
       profileZoomTimeOnly: adoptZoomTimeOnly,
+      marineLifeNamingLevel: adoptNamingLevel,
     );
     final settings = adopting
         ? await _repository.getSettingsForDiver(diverId) ?? created
@@ -2251,6 +2580,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       homeQuickActionsPlaced: homeQuickActionsPlaced,
       o2CellUnit: o2CellUnit,
       counterdiffusionShowAll: counterdiffusionShowAll,
+      hapticFeedbackEnabled: hapticFeedbackEnabled,
       perdixOverlayEnabled: perdixOverlayEnabled,
       perdixOverlayX: perdixOverlayX,
       perdixOverlayY: perdixOverlayY,
@@ -2343,6 +2673,10 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
           SettingsKeys.homeQuickActionsPlaced,
           state.homeQuickActionsPlaced,
         );
+        await prefs.setBool(
+          SettingsKeys.hapticFeedbackEnabled,
+          state.hapticFeedbackEnabled,
+        );
         final hiddenTiles = state.hiddenHomeKeyNumbers;
         if (hiddenTiles != null) {
           await prefs.setStringList(
@@ -2365,6 +2699,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         await _writeCachedTheme(prefs);
       }
 
+      if (_leavesRowAlone) return;
       if (diverId == null) {
         if (!devicePrefs) return;
         // No diver yet: these prefs are the pSCR ratio's and viewport
@@ -2379,6 +2714,13 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
             SettingsKeys.profileZoomTimeOnly,
             state.profileZoomTimeOnly,
           );
+          final namingLevel = state.marineLifeNamingLevel;
+          if (namingLevel != null) {
+            await prefs.setString(
+              SettingsKeys.marineLifeNamingLevel,
+              namingLevel,
+            );
+          }
         }
         // No diver yet: the device-local pref is the seascape knobs' only
         // store; it is adopted into the diver row and retired on the first
@@ -2443,11 +2785,12 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       }
       if (DiverSettingsRepository.storesSameSettings(stored, base)) return;
       _replaceBase(stored);
-      state = _withDeviceLocalPrefs(stored);
+      state = _withDeviceLocalPrefs(_withOwnChoices(stored));
       // A read-only notifier (a desktop pop-out, issue #5078) only shows the
       // change: the cached theme and the notifications are the main window's.
       if (_readOnly) return;
       await _writeCachedTheme(_ref.read(sharedPreferencesProvider));
+      if (_leavesRowAlone) return;
       _scheduleNotificationsIfNeeded();
       return;
     }
@@ -2515,6 +2858,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       final next = change(current);
       if (identical(next, current)) return;
       state = next;
+      if (ViewOnlyMode.instance.isActive) await _overlay.keep(current, next);
       await _saveSettings(devicePrefs: devicePrefs);
     }
 
@@ -2561,6 +2905,8 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   /// created gets 500 psi rather than 725. A reserve the diver set to any
   /// other value is kept.
   static double _plannerReserveFor(AppSettings settings, PressureUnit unit) {
+    // The reserve follows the library in view only; the unit does not.
+    if (ViewOnlyMode.instance.isActive) return settings.plannerReservePressure;
     const metric = 50.0;
     final imperial = PressureUnit.psi.convert(500, PressureUnit.bar);
     final current = settings.plannerReservePressure;
@@ -2599,24 +2945,33 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     ),
   );
 
-  /// Sets the visibility calibration.
+  /// Sets the visibility calibration for [waterType] (issue #5212).
   ///
   /// Custom thresholds are retained even while a named preset is active, so
   /// switching away and back restores them; [VisibilityScale.forPreset]
   /// ignores them unless the preset is custom.
+  ///
+  /// A null [preset] is "Same as salt", which only fresh and brackish
+  /// water have: the salt scale is what the others fall back to.
   Future<void> setVisibilityScale({
-    required VisibilityScalePreset preset,
+    WaterType waterType = WaterType.salt,
+    required VisibilityScalePreset? preset,
     double? excellentM,
     double? goodM,
     double? moderateM,
-  }) => _update(
-    (s) => s.copyWith(
-      visibilityScalePreset: preset,
-      visibilityScaleExcellentM: excellentM,
-      visibilityScaleGoodM: goodM,
-      visibilityScaleModerateM: moderateM,
-    ),
-  );
+  }) {
+    // Checked here, before the save is queued, so a bad call fails at once.
+    _checkVisibilityScalePreset(waterType, preset);
+    return _update(
+      (s) => s.withVisibilityScale(
+        waterType: waterType,
+        preset: preset,
+        excellentM: excellentM,
+        goodM: goodM,
+        moderateM: moderateM,
+      ),
+    );
+  }
 
   Future<void> setCoordinateFormat(CoordinateFormat format) =>
       _update((s) => s.copyWith(coordinateFormat: format));
@@ -2738,8 +3093,33 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     return s.copyWith(favouriteDiveTypeIds: next);
   });
 
+  /// Sets this diver's own order of dive types (issue #5418), as dive type
+  /// ids in order.
+  Future<void> setDiveTypeOrder(List<String> ids) {
+    final copy = List<String>.unmodifiable(ids);
+    return _update((s) => s.copyWith(diveTypeOrder: copy));
+  }
+
+  /// Returns the dive types to alphabetical order (issue #5418).
+  Future<void> resetDiveTypeOrder() =>
+      _update((s) => s.copyWith(clearDiveTypeOrder: true));
+
+  /// Sets this diver's own order of dive roles (issue #5581), as dive role
+  /// ids in order.
+  Future<void> setDiveRoleOrder(List<String> ids) {
+    final copy = List<String>.unmodifiable(ids);
+    return _update((s) => s.copyWith(diveRoleOrder: copy));
+  }
+
+  /// Returns the dive roles to their default order (issue #5581).
+  Future<void> resetDiveRoleOrder() =>
+      _update((s) => s.copyWith(clearDiveRoleOrder: true));
+
   Future<void> setApplyDefaultTankToImports(bool value) =>
       _update((s) => s.copyWith(applyDefaultTankToImports: value));
+
+  Future<void> setSuggestRegulatorFromLastDive(bool value) =>
+      _update((s) => s.copyWith(suggestRegulatorFromLastDive: value));
 
   // Decompression & Safety setters
 
@@ -2928,6 +3308,27 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       ),
     );
   }
+
+  /// The diver's default ascent setpoint stages (issue #5923), each
+  /// setpoint on the [ccrPpO2Min]..[ccrPpO2Max] 0.1 bar grid and each depth
+  /// on the switch depth's millimeter grid, deepest first.
+  Future<void> setCcrAscentSetpointStages(List<SetpointStage> stages) async {
+    final onGrid = ccrAscentStagesOnGrid(stages);
+    await _update((s) => s.copyWith(ccrAscentSetpointStages: onGrid));
+  }
+
+  /// [stages] on the grids the Settings store: each setpoint on the
+  /// [ccrPpO2Min]..[ccrPpO2Max] 0.1 bar grid, each depth on the switch
+  /// depth's millimeter grid, deepest first, one per depth.
+  static List<SetpointStage> ccrAscentStagesOnGrid(
+    List<SetpointStage> stages,
+  ) => SetpointStage.normalize([
+    for (final stage in stages)
+      SetpointStage(
+        depthMeters: ccrSwitchDepthOnGrid(stage.depthMeters),
+        setpointBar: ccrPpO2OnGrid(stage.setpointBar),
+      ),
+  ]);
 
   Future<void> setCnsWarningThreshold(int value) async {
     final clamped = value.clamp(50, 100);
@@ -3269,6 +3670,9 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setTrendGapThreshold(TrendGapThreshold value) =>
       _update((s) => s.copyWith(trendGapThreshold: value));
 
+  Future<void> setChecklistRecheckPause(ChecklistRecheckPause value) =>
+      _update((s) => s.copyWith(checklistRecheckPause: value));
+
   /// The default equipment view (issue #2628). An empty set is ignored:
   /// the default view always shows something.
   Future<void> setEquipmentDefaultStatuses(Set<EquipmentStatus> value) async {
@@ -3406,8 +3810,20 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setMapStyle(MapStyle style) =>
       _update((s) => s.copyWith(mapStyle: style));
 
+  Future<void> setMapSeamarks(bool value) =>
+      _update((s) => s.copyWith(mapSeamarks: value));
+
+  Future<void> setMapNoaaCharts(bool value) =>
+      _update((s) => s.copyWith(mapNoaaCharts: value));
+
   Future<void> setSiteMatchSensitivity(SiteMatchSensitivity value) =>
       _update((s) => s.copyWith(siteMatchSensitivity: value));
+
+  Future<void> setAutoAssignSiteOnDownload(bool value) =>
+      _update((s) => s.copyWith(autoAssignSiteOnDownload: value));
+
+  Future<void> setUsePhoneLocationForSite(bool value) =>
+      _update((s) => s.copyWith(usePhoneLocationForSite: value));
 
   Future<void> setDownloadsFollowComputerOwner(bool value) =>
       _update((s) => s.copyWith(downloadsFollowComputerOwner: value));
@@ -3493,6 +3909,12 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
 
   Future<void> setShowTripCountryFlags(bool value) =>
       _update((s) => s.copyWith(showTripCountryFlags: value));
+
+  Future<void> setAutoTripCover(bool value) =>
+      _update((s) => s.copyWith(autoTripCover: value));
+
+  Future<void> setShowDiveCenterCountryFlags(bool value) =>
+      _update((s) => s.copyWith(showDiveCenterCountryFlags: value));
 
   Future<void> setShowMaxDepthMarker(bool value) =>
       _update((s) => s.copyWith(showMaxDepthMarker: value));
@@ -3589,11 +4011,22 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setDefaultShowTrim(bool value) =>
       _update((s) => s.copyWith(defaultShowTrim: value));
 
+  Future<void> setDefaultShowDecoZone(bool value) =>
+      _update((s) => s.copyWith(defaultShowDecoZone: value));
+
   Future<void> setDefaultShowEstimatedTankPressure(bool value) =>
       _update((s) => s.copyWith(defaultShowEstimatedTankPressure: value));
 
   Future<void> setDefaultShowAscentRateLine(bool value) =>
       _update((s) => s.copyWith(defaultShowAscentRateLine: value));
+
+  /// Changes the Default chart preset (issue #5504): the default-visibility
+  /// switches and the default right axis metric, any number of them in one
+  /// write. [change] returning its argument means nothing changed, and
+  /// nothing is saved.
+  Future<void> updateChartDefaults(
+    AppSettings Function(AppSettings current) change,
+  ) => _update(change);
 
   // Notification settings setters
 
@@ -3632,11 +4065,61 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setShowProfilePanelInTableView(bool value) =>
       _update((s) => s.copyWith(showProfilePanelInTableView: value));
 
+  /// Saves [sections] (visibility, fold state) without claiming the order as
+  /// the diver's own; that is [reorderDiveDetailSections]' job.
+  ///
+  /// The list is put in the form a read of the stored row gives back (see
+  /// `resolveDiveDetailOrder`, issue #5940): an order no default ever had
+  /// reads as the diver's own, and an older default reads as the current
+  /// one. Kept as given, the settings would hold an order and flag the row
+  /// never reads back, so the next comparison with it (a sync, a reload)
+  /// would see a change nobody made.
   Future<void> setDiveDetailSections(List<DiveDetailSectionConfig> sections) {
     final copy = List<DiveDetailSectionConfig>.unmodifiable(sections);
-    return _update((s) => s.copyWith(diveDetailSections: copy));
+    return _update((s) {
+      final resolved = resolveDiveDetailOrder(
+        copy,
+        flag: s.diveDetailOrderCustomised,
+      );
+      return s.copyWith(
+        diveDetailSections: List<DiveDetailSectionConfig>.unmodifiable(
+          resolved.sections,
+        ),
+        diveDetailOrderCustomised: resolved.customised,
+      );
+    });
   }
 
+  /// Saves [sections] as the diver's own arrangement of the dive detail
+  /// cards, after a drag (issue #5940). The order-customised flag is set in
+  /// the same save, and only when the order changed: a card dropped where it
+  /// was leaves the page following the default.
+  Future<void> reorderDiveDetailSections(
+    List<DiveDetailSectionConfig> sections,
+  ) {
+    final copy = List<DiveDetailSectionConfig>.unmodifiable(sections);
+    return _update((s) {
+      final moved = !_sameSectionOrder(s.diveDetailSections, copy);
+      return s.copyWith(
+        diveDetailSections: copy,
+        diveDetailOrderCustomised: moved ? true : null,
+      );
+    });
+  }
+
+  static bool _sameSectionOrder(
+    List<DiveDetailSectionConfig> a,
+    List<DiveDetailSectionConfig> b,
+  ) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id) return false;
+    }
+    return true;
+  }
+
+  /// Puts back the default order and visibility, and hands the order back
+  /// to the default, so a later default change reaches this diver again.
   Future<void> resetDiveDetailSections() =>
       _update((s) => s.copyWith(clearDiveDetailSections: true));
 
@@ -3718,11 +4201,21 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     },
   );
 
+  /// How readily marine life identification suggests a species, by
+  /// `NamingLevel` id (issue #5844). Per-diver, so every device names, and
+  /// counts to review, the same species.
+  Future<void> setMarineLifeNamingLevel(String id) =>
+      _update((s) => s.copyWith(marineLifeNamingLevel: id));
+
   Future<void> setO2CellUnit(O2CellUnit value) =>
       _update((s) => s.copyWith(o2CellUnit: value));
 
   Future<void> setCounterdiffusionShowAll(bool value) =>
       _update((s) => s.copyWith(counterdiffusionShowAll: value));
+
+  /// Turns the app's haptic feedback on or off on this device.
+  Future<void> setHapticFeedbackEnabled(bool value) =>
+      _update((s) => s.copyWith(hapticFeedbackEnabled: value));
 
   Future<void> setPerdixOverlayEnabled(bool value) =>
       _update((s) => s.copyWith(perdixOverlayEnabled: value));
@@ -3840,10 +4333,6 @@ final temperatureUnitProvider = Provider<TemperatureUnit>((ref) {
   return ref.watch(settingsProvider.select((s) => s.temperatureUnit));
 });
 
-final pressureUnitProvider = Provider<PressureUnit>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.pressureUnit));
-});
-
 /// The equation of state every gas calculation in the app runs on.
 ///
 /// Services that convert pressure to volume take this in their constructor, so
@@ -3873,10 +4362,6 @@ final preferredCurrencyCodesProvider = Provider<List<String>>((ref) {
     settingsProvider.select((s) => s.preferredCurrencyCodes.join(',')),
   );
   return key.isEmpty ? const [] : List.unmodifiable(key.split(','));
-});
-
-final altitudeUnitProvider = Provider<AltitudeUnit>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.altitudeUnit));
 });
 
 final coordinateFormatProvider = Provider<CoordinateFormat>((ref) {
@@ -3977,6 +4462,10 @@ final ccrSetpointSwitchDepthProvider = Provider<double>((ref) {
   return ref.watch(settingsProvider.select((s) => s.ccrSetpointSwitchDepth));
 });
 
+final ccrAscentSetpointStagesProvider = Provider<List<SetpointStage>>((ref) {
+  return ref.watch(settingsProvider.select((s) => s.ccrAscentSetpointStages));
+});
+
 final ccrDiluentModPpO2Provider = Provider<double>((ref) {
   return ref.watch(settingsProvider.select((s) => s.ccrDiluentModPpO2));
 });
@@ -3997,14 +4486,6 @@ final ascentRateCriticalProvider = Provider<double>((ref) {
   return ref.watch(settingsProvider.select((s) => s.ascentRateCritical));
 });
 
-final showCeilingOnProfileProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.showCeilingOnProfile));
-});
-
-final showDecoStopsOnProfileProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.showDecoStopsOnProfile));
-});
-
 final safetyReviewEnabledProvider = Provider<bool>((ref) {
   return ref.watch(settingsProvider.select((s) => s.safetyReviewEnabled));
 });
@@ -4021,14 +4502,6 @@ final safetyReviewDisabledRulesProvider = Provider<Set<String>>((ref) {
 
 final conditionEngineEnabledProvider = Provider<bool>((ref) {
   return ref.watch(settingsProvider.select((s) => s.conditionEngineEnabled));
-});
-
-final showAscentRateColorsProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.showAscentRateColors));
-});
-
-final showNdlOnProfileProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.showNdlOnProfile));
 });
 
 final lastStopDepthProvider = Provider<double>((ref) {
@@ -4187,10 +4660,6 @@ final decoStopIncrementProvider = Provider<double>((ref) {
 });
 
 /// Appearance settings convenience providers
-final showDepthColoredDiveCardsProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.showDepthColoredDiveCards));
-});
-
 final cardColorAttributeProvider = Provider<CardColorAttribute>((ref) {
   return ref.watch(settingsProvider.select((s) => s.cardColorAttribute));
 });
@@ -4243,18 +4712,22 @@ final showTripCountryFlagsProvider = Provider<bool>((ref) {
   return ref.watch(settingsProvider.select((s) => s.showTripCountryFlags));
 });
 
-final showMaxDepthMarkerProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.showMaxDepthMarker));
+/// Whether a trip with no chosen cover shows one of its own photos (issue
+/// #6062).
+final autoTripCoverProvider = Provider<bool>((ref) {
+  return ref.watch(settingsProvider.select((s) => s.autoTripCover));
+});
+
+/// Whether flags show on dive center rows and the dive center page (issue
+/// #5333).
+final showDiveCenterCountryFlagsProvider = Provider<bool>((ref) {
+  return ref.watch(
+    settingsProvider.select((s) => s.showDiveCenterCountryFlags),
+  );
 });
 
 final pinProfileOnScrollProvider = Provider<bool>((ref) {
   return ref.watch(settingsProvider.select((s) => s.pinProfileOnScroll));
-});
-
-final showPressureThresholdMarkersProvider = Provider<bool>((ref) {
-  return ref.watch(
-    settingsProvider.select((s) => s.showPressureThresholdMarkers),
-  );
 });
 
 /// Time/Date format convenience providers
@@ -4288,97 +4761,14 @@ final firstWeekdayProvider = Provider<int?>((ref) {
   );
 });
 
-/// Notification settings convenience providers
-final notificationsEnabledProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.notificationsEnabled));
-});
-
-final serviceReminderDaysProvider = Provider<List<int>>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.serviceReminderDays));
-});
-
-final reminderTimeProvider = Provider<TimeOfDay>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.reminderTime));
-});
-
-/// Dive profile chart defaults convenience providers
-final defaultRightAxisMetricProvider = Provider<ProfileRightAxisMetric>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultRightAxisMetric));
-});
-
-final defaultShowTemperatureProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowTemperature));
-});
-
-final defaultShowPressureProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowPressure));
-});
-
-final defaultShowHeartRateProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowHeartRate));
-});
-
-final defaultShowSacProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowSac));
-});
-
-final defaultShowEventsProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowEvents));
-});
-
-final defaultShowPpO2Provider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowPpO2));
-});
-
-final defaultShowPpN2Provider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowPpN2));
-});
-
-final defaultShowPpHeProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowPpHe));
-});
-
-final defaultShowGasDensityProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowGasDensity));
-});
-
-final defaultShowGfProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowGf));
-});
-
-final defaultShowSurfaceGfProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowSurfaceGf));
-});
-
-final defaultShowMeanDepthProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowMeanDepth));
-});
-
-final defaultShowTtsProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowTts));
-});
-
-final defaultShowGtrProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowGtr));
-});
-
-final defaultShowCnsProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowCns));
-});
-
-final defaultShowOtuProvider = Provider<bool>((ref) {
-  return ref.watch(settingsProvider.select((s) => s.defaultShowOtu));
-});
-
-final defaultShowGasSwitchMarkersProvider = Provider<bool>((ref) {
-  return ref.watch(
-    settingsProvider.select((s) => s.defaultShowGasSwitchMarkers),
-  );
-});
-
 /// The active diver's gap threshold for every `DiveTrendChart`.
 final trendGapThresholdProvider = Provider<TrendGapThreshold>((ref) {
   return ref.watch(settingsProvider.select((s) => s.trendGapThreshold));
+});
+
+/// The active diver's pause length for the checklist re-check.
+final checklistRecheckPauseProvider = Provider<ChecklistRecheckPause>((ref) {
+  return ref.watch(settingsProvider.select((s) => s.checklistRecheckPause));
 });
 
 /// The diver's default equipment view (issue #2628).

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:submersion/core/constants/gas_mix_display.dart';
 import 'package:submersion/core/utils/number_display.dart';
 import 'package:submersion/features/dive_log/data/services/profile_analysis_service.dart';
 import 'package:submersion/features/dive_log/presentation/utils/sac_deviation_scale.dart';
@@ -44,6 +45,11 @@ class SacSegmentsView extends StatefulWidget {
   /// Sits on the Time heading's line, so choosing a lane costs no extra row.
   final Widget? laneSelector;
 
+  /// What the dive calls cylinder [tankId], as the Cylinders card names it,
+  /// or null for a cylinder it does not hold. A Gas row without one goes by
+  /// the name its segments carry.
+  final String? Function(String tankId)? cylinderTitle;
+
   const SacSegmentsView({
     super.key,
     required this.timeSegments,
@@ -53,6 +59,7 @@ class SacSegmentsView extends StatefulWidget {
     required this.selectedTimestamp,
     this.onCursorSeconds,
     this.laneSelector,
+    this.cylinderTitle,
   });
 
   @override
@@ -358,6 +365,20 @@ class _SacSegmentsViewState extends State<SacSegmentsView> {
     );
   }
 
+  /// A Gas row's cylinder, named as the rest of the dive names it.
+  String _gasLabel(SacSegmentGroup group) {
+    final tankId = group.segments.first.tankId;
+    final title = tankId == null ? null : widget.cylinderTitle?.call(tankId);
+    if (title != null) return title;
+    // An unnamed cylinder the dive cannot name reads as its gas, in the app
+    // language (issue #5744).
+    final first = group.segments.first;
+    if (first.phase == null && first.tankName == null) {
+      if (first.gasMix case final mix?) return mix.localizedName(context.l10n);
+    }
+    return group.label;
+  }
+
   /// The share bar and the phase and gas table, or null with neither.
   Widget? _tableSection(int? focusTimestamp) {
     final l10n = context.l10n;
@@ -454,7 +475,7 @@ class _SacSegmentsViewState extends State<SacSegmentsView> {
                 title: l10n.diveLog_detail_sacSegments_gas,
                 rows: rows(
                   gases,
-                  label: (g) => g.label,
+                  label: _gasLabel,
                   color: _gasColor,
                   shares: gasShares,
                 ),

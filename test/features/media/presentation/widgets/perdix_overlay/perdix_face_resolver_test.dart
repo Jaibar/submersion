@@ -135,6 +135,18 @@ void main() {
       expect(r.resolve(40).gasLabel, 'EAN50'); // end of dive inclusive
     });
 
+    test('names the gas with the namer it is given (issue #5744)', () {
+      final r = PerdixFaceResolver(
+        profile: profile,
+        tanks: tanks,
+        gasSwitches: switches,
+        gasName: (gas) => gas.isAir ? 'Luft' : gas.name,
+      );
+      expect(r.resolve(10).gasLabel, 'Luft');
+      expect(r.resolve(35).gasLabel, 'EAN50');
+      expect(r.resolve(40).gasLabel, 'EAN50');
+    });
+
     test('tank pressure follows the active tank', () {
       final pressures = {
         'tank-air': [
@@ -612,6 +624,21 @@ void main() {
       expect(face.tankPressureBar, 150);
     });
 
+    test('the cylinders read in gas order, not stored order (#5806)', () {
+      final r = PerdixFaceResolver(
+        profile: profile,
+        tanks: const [
+          DiveTank(id: 'ean50', gasMix: GasMix(o2: 50)),
+          DiveTank(id: 'air', order: 1),
+        ],
+        tankPressures: {
+          for (final id in ['ean50', 'air'])
+            id: [at(id, 0, 200), at(id, 40, 150)],
+        },
+      );
+      expect(r.resolve(10).cylinders.map((c) => c.tankId), ['air', 'ean50']);
+    });
+
     test('two cylinders give one reading each, in tank order', () {
       final r = PerdixFaceResolver(
         profile: profile,
@@ -678,10 +705,10 @@ void main() {
         },
       );
       expect(r.resolve(10).cylinders.map((c) => c.kind), [
+        PerdixCylinderKind.diluent,
+        PerdixCylinderKind.oxygen,
         PerdixCylinderKind.left,
         PerdixCylinderKind.right,
-        PerdixCylinderKind.oxygen,
-        PerdixCylinderKind.diluent,
       ]);
     });
 
@@ -739,9 +766,10 @@ void main() {
         },
       );
       expect(r.resolve(10).cylinders.map((c) => c.duplicateNumber), [
+        // The oxygen supply, the two left cylinders, the O2 bailout.
+        1,
         1,
         2,
-        1,
         2,
       ]);
     });

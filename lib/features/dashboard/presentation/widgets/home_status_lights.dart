@@ -3,14 +3,18 @@ import 'package:go_router/go_router.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/utils/elapsed_duration_format.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
+import 'package:submersion/core/view_only/view_only_mode.dart';
 import 'package:submersion/features/certifications/presentation/certification_attention_navigation.dart';
 import 'package:submersion/features/dashboard/presentation/providers/gauge_providers.dart';
 import 'package:submersion/features/demo_mode/presentation/providers/demo_mode_providers.dart';
+import 'package:submersion/features/documents/domain/clearance_supersession.dart';
 import 'package:submersion/features/documents/domain/document_expiry.dart';
 import 'package:submersion/features/documents/domain/entities/document.dart';
 import 'package:submersion/features/documents/presentation/document_l10n.dart';
 import 'package:submersion/features/equipment/domain/models/equipment_filter_state.dart';
+import 'package:submersion/features/equipment/domain/services/gear_display_names.dart';
 import 'package:submersion/features/equipment/presentation/equipment_service_navigation.dart';
+import 'package:submersion/features/equipment/presentation/utils/gear_alert_marks.dart';
 import 'package:submersion/features/safety/domain/services/no_fly_service.dart';
 import 'package:submersion/features/settings/presentation/providers/sync_providers.dart';
 import 'package:submersion/features/settings/presentation/widgets/sync_now_action.dart';
@@ -114,9 +118,20 @@ List<HomeStatusLight> buildHomeStatusLights(
     final days = worst.status.daysUntilDue ?? 0;
     final String label;
     if (group.count == 1) {
+      // A chip has one line, cut from its end, so it names only the
+      // diver's own Identifier after the item (issue #5622): a serial or a
+      // date would push "overdue" out of sight. The chip opens the item.
+      final name = gearAlertNameText(
+        l10n,
+        units,
+        GearAlertName(worst.itemName, [
+          for (final mark in worst.marks)
+            if (mark is GearIdentifierMark) mark,
+        ]),
+      );
       label = overdue
-          ? l10n.dashboard_gauges_gearOverdue(worst.itemName)
-          : l10n.dashboard_gauges_gearDueIn(worst.itemName, days);
+          ? l10n.dashboard_gauges_gearOverdue(name)
+          : l10n.dashboard_gauges_gearDueIn(name, days);
     } else {
       label = overdue
           ? l10n.dashboard_gauges_gearOverdueCount(group.count)
@@ -139,7 +154,7 @@ List<HomeStatusLight> buildHomeStatusLights(
   // hidden that light. What they say when they are not red stays hideable.
   final gearShown = shown(HomeChipType.gear);
   if (!g.hasGear) {
-    if (gearShown) {
+    if (gearShown && offersLogbookChanges) {
       lights.add(
         HomeStatusLight(
           type: HomeChipType.gear,
@@ -203,6 +218,14 @@ List<HomeStatusLight> buildHomeStatusLights(
       insuranceLight(l10n.dashboard_gauges_insuranceOk, HomeLightTone.ok);
     }
   }
+
+  final medical = _medicalLight(
+    context,
+    g.medicalClearance,
+    shown: shown(HomeChipType.medical),
+    formatDate: units.formatDate,
+  );
+  if (medical != null) lights.add(medical);
 
   final now = DateTime.now().toUtc();
   if (shown(HomeChipType.noFly)) {
@@ -311,13 +334,19 @@ List<HomeStatusLight> buildHomeStatusLights(
   }
 
   // Documents (issue #2613). An expired medical clearance is hardened like
-  // insurance; everything else follows the hide.
+  // insurance; everything else follows the hide. The diver's own clearances
+  // speak through the Medical light (issue #4994), so they are left out here
+  // and never warn twice; a buddy's stays. Until the Medical light has its
+  // clearance (loading, or its query failed) they stay here, so a lapse is
+  // never silenced.
+  final medicalSpeaks = g.medicalClearance != null;
   final docsShown = shown(HomeChipType.documents);
   final docs = [
     for (final e in g.attentionDocuments)
-      if (docsShown ||
-          (e.$1.type == DocumentType.medicalClearance &&
-              e.$2.kind == DocumentExpiryKind.expired))
+      if (!(medicalSpeaks && _isOwnClearance(e.$1)) &&
+          (docsShown ||
+              (e.$1.type == DocumentType.medicalClearance &&
+                  e.$2.kind == DocumentExpiryKind.expired)))
         e,
   ];
   if (docs.isNotEmpty) {
@@ -397,7 +426,9 @@ List<HomeStatusLight> buildHomeStatusLights(
     );
   }
 
-  if (shown(HomeChipType.uploads) && g.uploadsPending > 0) {
+  if (shown(HomeChipType.uploads) &&
+      offersLogbookChanges &&
+      g.uploadsPending > 0) {
     lights.add(
       HomeStatusLight(
         type: HomeChipType.uploads,
@@ -409,9 +440,11 @@ List<HomeStatusLight> buildHomeStatusLights(
     );
   }
 
-  // Backups are sealed in demo mode (#3708), so the light would only point
-  // at a page that cannot be used.
-  if (shown(HomeChipType.backup) && !ref.watch(demoModeActiveProvider)) {
+  // Backups are sealed in demo mode (#3708) and in a view-only browser
+  // (#4165), so the light would only point at a page that cannot be used.
+  if (shown(HomeChipType.backup) &&
+      offersLogbookChanges &&
+      !ref.watch(demoModeActiveProvider)) {
     final lastBackup = g.lastBackupTime;
     final age = lastBackup == null
         ? null
@@ -437,7 +470,8 @@ List<HomeStatusLight> buildHomeStatusLights(
     );
   }
 
-  if (shown(HomeChipType.sync) && g.syncEnabled) {
+  // The view-only bar says this at the top of every page (#4165).
+  if (shown(HomeChipType.sync) && offersLogbookChanges && g.syncEnabled) {
     final syncing = ref.watch(isSyncingProvider);
     lights.add(
       HomeStatusLight(
@@ -480,7 +514,9 @@ List<HomeStatusLight> buildHomeStatusLights(
     );
   }
 
-  if (shown(HomeChipType.dataQuality) && g.dataQualityFindings > 0) {
+  if (shown(HomeChipType.dataQuality) &&
+      offersLogbookChanges &&
+      g.dataQualityFindings > 0) {
     lights.add(
       HomeStatusLight(
         type: HomeChipType.dataQuality,
@@ -493,4 +529,55 @@ List<HomeStatusLight> buildHomeStatusLights(
   }
 
   return lights;
+}
+
+/// Whether [d] is one of the diver's own medical clearances, which the
+/// Medical light speaks for, rather than one filed under a buddy.
+bool _isOwnClearance(Document d) =>
+    d.type == DocumentType.medicalClearance &&
+    clearanceHolder(d).buddyId == null;
+
+/// The Medical light for the diver's own current clearance (issues #2253,
+/// #4994), opening it so the certificate is one tap away at a dive center.
+/// None without a clearance: many countries never ask for one, so a
+/// standing "no clearance" prompt would be noise. An expired clearance is
+/// a dive-safety fact and renders through the hide; the other states
+/// follow it.
+HomeStatusLight? _medicalLight(
+  BuildContext context,
+  Document? clearance, {
+  required bool shown,
+  required String Function(DateTime? date) formatDate,
+}) {
+  if (clearance == null) return null;
+  final l10n = context.l10n;
+  final status = documentExpiryStatus(clearance, DateTime.now());
+  final expired = status.kind == DocumentExpiryKind.expired;
+  if (!expired && !shown) return null;
+  final (label, tone) = switch (status.kind) {
+    DocumentExpiryKind.expired => (
+      l10n.dashboard_gauges_medicalExpired,
+      HomeLightTone.alert,
+    ),
+    DocumentExpiryKind.dueSoon => (
+      l10n.dashboard_gauges_medicalExpires(formatDate(clearance.expiryDate)),
+      HomeLightTone.warn,
+    ),
+    DocumentExpiryKind.ok => (
+      l10n.dashboard_gauges_medicalOk(formatDate(clearance.expiryDate)),
+      HomeLightTone.ok,
+    ),
+    DocumentExpiryKind.none => (
+      l10n.dashboard_gauges_medicalOnFile,
+      HomeLightTone.ok,
+    ),
+  };
+  return HomeStatusLight(
+    type: HomeChipType.medical,
+    icon: Icons.medical_information_outlined,
+    label: label,
+    tone: tone,
+    safety: expired,
+    onTap: () => context.push('/documents/${clearance.id}'),
+  );
 }

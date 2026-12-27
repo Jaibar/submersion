@@ -69,92 +69,84 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
+/// The tooltip on the platform under test: the label, with global search's
+/// key (Cmd/Ctrl+F, #5230) where there is a keyboard.
+String _expectedTooltip() => switch (defaultTargetPlatform) {
+  TargetPlatform.macOS => '$_label (Cmd+F)',
+  TargetPlatform.windows || TargetPlatform.linux => '$_label (Ctrl+F)',
+  _ => _label,
+};
+
 void main() {
-  testWidgets('a wide slot shows the search pill, 44 points tall', (
-    tester,
-  ) async {
-    await _pump(tester, slotWidth: 420);
-    expect(find.text(_label), findsOneWidget);
-    final pill = find.byType(HeroSearchButton);
-    expect(tester.getSize(pill).height, greaterThanOrEqualTo(44));
-    // It fills its slot up to the pill's widest.
-    expect(tester.getSize(pill).width, 420);
-  });
+  // Issue #5475: the banner shows the magnifying glass at every size; the
+  // pill that named what search finds is gone.
+  for (final width in [100.0, 280.0, 900.0]) {
+    testWidgets('a $width point slot shows the search icon, 44 drawn', (
+      tester,
+    ) async {
+      await _pump(tester, slotWidth: width);
+      expect(find.text(_label), findsNothing);
+      expect(find.byIcon(Icons.search), findsOneWidget);
+      // Drawn 44 square; Material pads the tap target out to 48.
+      final glass = find.descendant(
+        of: find.byType(HeroSearchButton),
+        matching: find.byType(Material),
+      );
+      expect(tester.getSize(glass.first), const Size.square(44));
+      expect(
+        tester.getSize(find.byType(HeroSearchButton)),
+        const Size.square(48),
+      );
+    });
+  }
 
-  testWidgets('the pill stops growing past its widest', (tester) async {
-    await _pump(tester, slotWidth: 900);
-    expect(
-      tester.getSize(find.byType(HeroSearchButton)).width,
-      HeroSearchButton.pillMaxWidth,
-    );
-  });
-
-  testWidgets('tapping the pill opens search with the caret in its field', (
+  testWidgets('tapping the icon opens search with the caret in its field', (
     tester,
   ) async {
     final container = await _pump(tester, slotWidth: 420);
-    await tester.tap(find.text(_label));
+    await tester.tap(find.byType(HeroSearchButton));
     await _settle(tester);
     expect(find.text('search page'), findsOneWidget);
     expect(container.read(globalSearchFocusPendingProvider), isTrue);
   });
 
-  testWidgets('a narrow slot shows a search icon that opens search too', (
-    tester,
-  ) async {
-    final container = await _pump(
-      tester,
-      slotWidth: HeroSearchButton.pillMinWidth - 1,
-    );
-    expect(find.text(_label), findsNothing);
-    final icon = find.byTooltip(_label);
-    expect(icon, findsOneWidget);
-    expect(tester.getSize(icon).height, greaterThanOrEqualTo(44));
-    expect(tester.getSize(icon).width, greaterThanOrEqualTo(44));
-    await tester.tap(icon);
-    await _settle(tester);
-    expect(find.text('search page'), findsOneWidget);
-    expect(container.read(globalSearchFocusPendingProvider), isTrue);
+  // Faint white glass, the glass in the stats' 85% white (issue #5258).
+  test('the icon is faint white glass', () {
+    expect(HeroSearchButton.fill, const Color(0x24FFFFFF));
+    expect(HeroSearchButton.iconColor, const Color(0xD9FFFFFF));
   });
 
-  testWidgets('the pill names the shortcut where there is a keyboard', (
+  testWidgets('the tooltip names the shortcut where there is a keyboard', (
     tester,
   ) async {
     await _pump(tester, slotWidth: 420);
-    final expected = switch (debugDefaultTargetPlatformOverride) {
-      // Global search's key, Cmd/Ctrl+F (#5230).
-      TargetPlatform.macOS => 'Cmd+F',
-      TargetPlatform.windows || TargetPlatform.linux => 'Ctrl+F',
-      _ => null,
-    };
-    if (expected == null) {
-      expect(find.textContaining('+F'), findsNothing);
-    } else {
-      expect(find.text(expected), findsOneWidget);
-    }
+    expect(find.byTooltip(_expectedTooltip()), findsOneWidget);
   }, variant: TargetPlatformVariant.all());
 
   testWidgets('a screen reader hears one search button', (tester) async {
     final semantics = tester.ensureSemantics();
     await _pump(tester, slotWidth: 420);
+    final tooltip = _expectedTooltip();
     expect(
-      tester.getSemantics(find.bySemanticsLabel(_label)),
-      matchesSemantics(
-        label: _label,
+      tester.getSemantics(find.byTooltip(tooltip)),
+      // Focus actions differ by platform (iOS has none), so only what every
+      // platform shares is asserted.
+      isSemantics(
+        tooltip: tooltip,
         isButton: true,
         hasTapAction: true,
-        isFocusable: true,
-        hasFocusAction: true,
+        isEnabled: true,
       ),
     );
     semantics.dispose();
-  });
+  }, variant: TargetPlatformVariant.all());
 
-  // The label is small text on the ocean, so it needs 4.5:1. The light
-  // ocean's brightest stop is the worst case; the dark ocean is darker.
-  test('the pill label reads at 4.5:1 on the light ocean', () {
-    const brightest = Color(0xFF00ACC1);
-    final fill = Color.alphaBlend(HeroSearchButton.pillFill, brightest);
-    expect(contrastRatio(Colors.white, fill), greaterThanOrEqualTo(4.5));
+  // The icon is a graphic on the ocean, which asks for 3:1; on the dark
+  // ocean's brightest stop it clears 4.5:1 all the same.
+  test('the icon reads at 4.5:1 on the dark ocean', () {
+    const brightest = Color(0xFF0B2540);
+    final fill = Color.alphaBlend(HeroSearchButton.fill, brightest);
+    final icon = Color.alphaBlend(HeroSearchButton.iconColor, fill);
+    expect(contrastRatio(icon, fill), greaterThanOrEqualTo(4.5));
   });
 }

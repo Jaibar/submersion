@@ -25,7 +25,10 @@ import 'package:submersion/features/trips/domain/services/trip_draft.dart';
 import 'package:submersion/features/trips/domain/services/trip_story_builder.dart';
 import 'package:submersion/features/trips/domain/services/trip_day_notes.dart';
 import 'package:submersion/features/trips/presentation/helpers/side_trip_delete_lines.dart';
+import 'package:submersion/features/trips/presentation/helpers/trip_photos_delete_line.dart';
+import 'package:submersion/features/trips/presentation/providers/trip_media_providers.dart';
 import 'package:submersion/features/trips/presentation/helpers/trip_edit_navigation.dart';
+import 'package:submersion/features/trips/presentation/providers/open_trip_sitting_provider.dart';
 import 'package:submersion/features/trips/presentation/providers/side_trip_providers.dart';
 import 'package:submersion/features/trips/presentation/providers/trip_providers.dart';
 import 'package:submersion/features/trips/presentation/pages/trip_edit_routes.dart';
@@ -34,6 +37,7 @@ import 'package:submersion/features/trips/presentation/widgets/part_of_trip_link
 import 'package:submersion/features/trips/presentation/widgets/story/trip_story_view.dart';
 import 'package:submersion/features/trips/presentation/widgets/trip_detail_tabs.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
+import 'package:submersion/shared/widgets/logbook_menu.dart';
 import 'package:submersion/shared/widgets/shared_items/shared_by_banner.dart';
 import 'package:submersion/shared/widgets/shared_items/shared_item_dialogs.dart';
 import 'package:submersion/features/trips/presentation/editing/trip_card_ids.dart';
@@ -42,6 +46,8 @@ import 'package:submersion/features/trips/presentation/editing/trip_edit_cards.d
 import 'package:submersion/features/trips/presentation/editing/trip_new_sitting.dart';
 import 'package:submersion/features/trips/presentation/editing/trip_overview_card_editors.dart';
 import 'package:submersion/features/trips/presentation/editing/trip_sitting_host.dart';
+import 'package:submersion/features/trips/presentation/providers/trip_course_providers.dart';
+import 'package:submersion/features/trips/presentation/widgets/courses/trip_courses_builder.dart';
 import 'package:submersion/shared/widgets/record_editing/add_strip.dart';
 import 'package:submersion/shared/widgets/record_editing/edit_card.dart';
 import 'package:submersion/shared/widgets/record_editing/edit_session.dart';
@@ -254,6 +260,8 @@ class _TripDetailPageState extends ConsumerState<TripDetailPage>
 
     final tripAsync = ref.watch(tripWithStatsProvider(widget.tripId));
     followStored(tripByIdProvider(widget.tripId));
+    // The strip offers Courses while there are none ([_offered]).
+    if (isSittingOpen) ref.watch(tripCourseInputsProvider(widget.tripId));
 
     return tripAsync.when(
       data: (tripWithStats) {
@@ -439,7 +447,10 @@ class _TripDetailContent extends ConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  '${units.formatMonthDay(trip.startDate)} - ${units.formatMonthDay(trip.endDate)}',
+                  // A trip not dated yet (issue #5287).
+                  trip.hasDates
+                      ? '${units.formatMonthDay(trip.startDate)} - ${units.formatMonthDay(trip.endDate)}'
+                      : context.l10n.trips_list_datesNotSet,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                   ),

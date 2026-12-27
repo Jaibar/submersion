@@ -2,15 +2,18 @@ import 'package:drift/drift.dart';
 
 import 'package:submersion/core/data/repositories/sync_repository.dart';
 import 'package:submersion/core/database/database.dart';
+import 'package:submersion/features/media/data/repositories/media_owner_link_repository.dart';
+import 'package:submersion/features/media/domain/value_objects/media_owners.dart';
 import 'package:submersion/features/dive_log/data/repositories/trip_cylinder_links.dart';
 import 'package:submersion/features/trips/data/side_trip_sql.dart';
 
 /// Prepares the side-trip links for deleting [tripIds] (issue #3658). Run it
 /// inside the deleting transaction, before the trips' dives lose their trip.
 ///
-/// * A side trip being deleted hands every profile's dives to its larger
-///   trip, when that trip survives: the dives were on the larger trip all
-///   along, so they must not end up on none.
+/// * A side trip being deleted hands every profile's dives, and the photos
+///   on the side trip itself (issue #1746), to its larger trip, when that
+///   trip survives: they were on the larger trip all along, so they must not
+///   end up on none.
 /// * A side trip that survives the delete of its larger trip becomes a trip
 ///   of its own.
 ///
@@ -33,6 +36,7 @@ Future<void> detachSideTripsForDelete(
     if (parentRows.isEmpty) continue;
     final parentId = parentRows.single.read<String>('id');
     if (deleting.contains(parentId)) continue;
+    await _moveTripMedia(db, syncRepository, tripId, parentId, now: now);
     final dives = await db
         .customSelect(
           // stats-scope-exempt: deletion cleanup, excluded dives included.
@@ -84,6 +88,31 @@ Future<void> detachSideTripsForDelete(
       recordId: id,
       localUpdatedAt: now,
     );
+  }
+}
+
+/// Moves the photos on trip [fromId] itself to trip [toId], stamped and
+/// marked pending.
+Future<void> _moveTripMedia(
+  AppDatabase db,
+  SyncRepository syncRepository,
+  String fromId,
+  String toId, {
+  required int now,
+}) async {
+  // The trip links move (issue #5272): linked to [toId], off [fromId].
+  final links = MediaOwnerLinkRepository(
+    db: db,
+    syncRepository: syncRepository,
+  );
+  final from = MediaOwnerRef(MediaOwnerKind.trip, fromId);
+  for (final mediaId in await links.mediaIdsOf(from)) {
+    await links.link(
+      mediaId,
+      MediaOwnerRef(MediaOwnerKind.trip, toId),
+      notify: false,
+    );
+    await links.unlink(mediaId, from, notify: false);
   }
 }
 

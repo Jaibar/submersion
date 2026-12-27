@@ -355,13 +355,19 @@ void main() {
     });
   });
 
-  test('the opt-in labels are the removals, the planned dives update and '
-      'a re-parse', () {
+  test('the opt-in labels are the removals, the planned dives update, '
+      'a re-parse, a resync, a split, a merge, its undo and a database '
+      'repair', () {
     expect(changeLogSeriesUpdateLabels, {
       ChangeLogLabels.removeSource,
       ChangeLogLabels.removeDuplicateCylinders,
       ChangeLogLabels.updatePlannedDives,
       ChangeLogLabels.reparse,
+      ChangeLogLabels.resync,
+      ChangeLogLabels.splitDive,
+      ChangeLogLabels.merge,
+      ChangeLogLabels.undoMerge,
+      ChangeLogLabels.databaseRepair,
     });
   });
 

@@ -25,8 +25,8 @@ import 'package:submersion/l10n/arb/app_localizations.dart';
 enum SiteDetailSectionId {
   description,
 
-  /// Photos from the dives logged at the site (issue #4502), right after the
-  /// description so a diver sees the site before planning it.
+  /// Media from the dives logged at the site (issues #4502, #5365), right
+  /// after the description so a diver sees the site before planning it.
   divePhotos,
   depth,
   difficulty,
@@ -41,6 +41,9 @@ enum SiteDetailSectionId {
 
   /// Opening days and hours by season, with whether it is open now.
   openingHours,
+
+  /// The weather now and for the next five days (issue #6022).
+  weather,
   tide,
 
   /// The site's underwater terrain in 3D, inline.
@@ -48,6 +51,11 @@ enum SiteDetailSectionId {
   features,
   marineLife,
   reefHealth,
+
+  /// The diver's other sites and the built-in sites close by (issue
+  /// #5159), as a built-in site's page lists them, so a site added from
+  /// the catalogue keeps the list it had there.
+  nearby,
   media,
   diveStatistics,
   notes,
@@ -69,8 +77,10 @@ enum SiteDetailSectionId {
       depth => Icons.vertical_align_bottom,
       altitude => Icons.terrain,
       features => Icons.place_outlined,
+      weather => Icons.wb_sunny_outlined,
       tide => Icons.waves,
       reefHealth => Icons.water_outlined,
+      nearby => Icons.near_me_outlined,
       marineLife => Icons.pets,
       media => Icons.photo_library_outlined,
       tags => Icons.label_outline,
@@ -96,8 +106,10 @@ enum SiteDetailSectionId {
       depth => l10n.diveSites_detail_section_depthRange,
       altitude => l10n.diveSites_detail_section_altitude,
       features => l10n.siteFeature_sectionTitle,
+      weather => l10n.siteWeather_title,
       tide => l10n.tides_title,
       reefHealth => l10n.reef_section_title,
+      nearby => l10n.diveSites_picker_nearby,
       marineLife => l10n.marineLife_siteSection_title,
       media => l10n.media_siteMediaSection_title,
       tags => l10n.diveLog_detail_section_tags,
@@ -123,8 +135,10 @@ enum SiteDetailSectionId {
       depth => l10n.siteDetailSection_depth_description,
       altitude => l10n.siteDetailSection_altitude_description,
       features => l10n.siteDetailSection_features_description,
+      weather => l10n.siteDetailSection_weather_description,
       tide => l10n.siteDetailSection_tide_description,
       reefHealth => l10n.siteDetailSection_reefHealth_description,
+      nearby => l10n.siteDetailSection_nearby_description,
       marineLife => l10n.siteDetailSection_marineLife_description,
       media => l10n.siteDetailSection_media_description,
       tags => l10n.siteDetailSection_tags_description,
@@ -207,11 +221,13 @@ class SiteDetailSectionConfig {
       id: SiteDetailSectionId.openingHours,
       visible: true,
     ),
+    SiteDetailSectionConfig(id: SiteDetailSectionId.weather, visible: true),
     SiteDetailSectionConfig(id: SiteDetailSectionId.tide, visible: true),
     SiteDetailSectionConfig(id: SiteDetailSectionId.seascape, visible: true),
     SiteDetailSectionConfig(id: SiteDetailSectionId.features, visible: true),
     SiteDetailSectionConfig(id: SiteDetailSectionId.marineLife, visible: true),
     SiteDetailSectionConfig(id: SiteDetailSectionId.reefHealth, visible: true),
+    SiteDetailSectionConfig(id: SiteDetailSectionId.nearby, visible: true),
     SiteDetailSectionConfig(id: SiteDetailSectionId.media, visible: true),
     SiteDetailSectionConfig(
       id: SiteDetailSectionId.diveStatistics,

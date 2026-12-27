@@ -31,7 +31,7 @@ class PerdixFaceData {
   final double? ppO2Bar;
   final bool inDeco;
 
-  /// One reading per cylinder with pressure data, in tank order, when two or
+  /// One reading per cylinder with pressure data, in gas order, when two or
   /// more cylinders have any; empty otherwise, and the face then shows the
   /// single [tankPressureBar] cell (#5142).
   final List<PerdixCylinderReading> cylinders;
@@ -104,7 +104,7 @@ class PerdixCylinderReading {
   /// The gas, as the GAS cell writes it; set for [PerdixCylinderKind.gas].
   final String? gasLabel;
 
-  /// 1, 2, ... in tank order when another cylinder would carry the same
+  /// 1, 2, ... in gas order when another cylinder would carry the same
   /// label; null when the label is unique.
   final int? duplicateNumber;
 
@@ -157,6 +157,9 @@ typedef _CylinderSlot = ({
 /// Resolves [PerdixFaceData] for arbitrary dive-time seconds. Construct once
 /// per dive data load (prefix-max depths and gas segments are precomputed);
 /// [resolve] is cheap enough to call per video frame.
+/// [gas]'s English name, for a face built without the app's language.
+String perdixEnglishGasName(GasMix gas) => gas.name;
+
 class PerdixFaceResolver {
   /// A face whose gas and active cylinder come from every cylinder in [tanks]
   /// and every switch in [gasSwitches], as one series breathed from the start.
@@ -168,11 +171,13 @@ class PerdixFaceResolver {
     List<DiveTank> tanks = const [],
     List<GasSwitchWithTank> gasSwitches = const [],
     Map<String, List<TankPressurePoint>>? tankPressures,
+    String Function(GasMix gas) gasName = perdixEnglishGasName,
   }) : this._(
          profile: profile,
          analysis: analysis,
          tankPressures: tankPressures,
          tanks: tanks,
+         gasName: gasName,
          gasSegments: profile.isEmpty
              ? const []
              : buildGasUsageSegments(
@@ -207,6 +212,7 @@ class PerdixFaceResolver {
     List<GasSwitchWithTank> gasSwitches = const [],
     Map<String, List<TankPressurePoint>>? tankPressures,
     String? computerId,
+    String Function(GasMix gas) gasName = perdixEnglishGasName,
   }) {
     if (profile.isEmpty) {
       return PerdixFaceResolver._(
@@ -214,6 +220,7 @@ class PerdixFaceResolver {
         analysis: analysis,
         tankPressures: tankPressures,
         tanks: const [],
+        gasName: gasName,
         gasSegments: const [],
         activeTankIntervals: const {},
       );
@@ -228,6 +235,7 @@ class PerdixFaceResolver {
       analysis: analysis,
       tankPressures: tankPressures,
       tanks: inputs.tanks,
+      gasName: gasName,
       gasSegments: activeGasUsageSegments(
         dive,
         gasSwitches: gasSwitches,
@@ -251,30 +259,36 @@ class PerdixFaceResolver {
     required List<DiveTank> tanks,
     required List<GasUsageSegment> gasSegments,
     required Map<String, List<({int start, int end})>> activeTankIntervals,
+    required String Function(GasMix gas) gasName,
   }) : _profile = profile,
        _analysis = analysis,
        _tankPressures = tankPressures,
        _prefixMaxDepths = _computePrefixMax(profile),
        _gasSegments = gasSegments,
        _activeTankIntervals = activeTankIntervals,
-       _cylinderSlots = _computeCylinderSlots(tankPressures, tanks);
+       _gasName = gasName,
+       _cylinderSlots = _computeCylinderSlots(tankPressures, tanks, gasName);
 
   final List<DiveProfilePoint> _profile;
   final ProfileAnalysis? _analysis;
   final Map<String, List<TankPressurePoint>>? _tankPressures;
   final List<double> _prefixMaxDepths;
   final List<GasUsageSegment> _gasSegments;
+
+  /// Names a gas on the face in the app language (issue #5744).
+  final String Function(GasMix gas) _gasName;
   final Map<String, List<({int start, int end})>> _activeTankIntervals;
   final List<_CylinderSlot> _cylinderSlots;
 
   bool get isAvailable => _profile.isNotEmpty;
 
-  /// Every cylinder with a reading anywhere in the dive, in tank order, when
+  /// Every cylinder with a reading anywhere in the dive, in gas order, when
   /// there are two or more. A slot holds its place for the whole dive, so the
   /// row does not reflow when a transmitter drops a reading.
   static List<_CylinderSlot> _computeCylinderSlots(
     Map<String, List<TankPressurePoint>>? tankPressures,
     List<DiveTank> tanks,
+    String Function(GasMix gas) gasName,
   ) {
     final withData = [
       for (final entry in (tankPressures ?? const {}).entries)
@@ -283,11 +297,14 @@ class PerdixFaceResolver {
     if (withData.length < 2) return const [];
     final tanksById = {for (final tank in tanks) tank.id: tank};
     final named = [
-      for (final tankId in sortTankIdsByOrder(withData, tanks))
+      for (final tankId in sortTankIdsByGas(withData, tanks))
         (
           tankId: tankId,
           kind: _kindOf(tanksById[tankId]),
-          gasLabel: tanksById[tankId]?.gasMix.name,
+          gasLabel: switch (tanksById[tankId]) {
+            final tank? => gasName(tank.gasMix),
+            null => null,
+          },
         ),
     ];
     // Keyed on the label the face shows: a side, a CCR role or "unknown"
@@ -296,7 +313,7 @@ class PerdixFaceResolver {
       ({String tankId, PerdixCylinderKind kind, String? gasLabel}) c,
     ) => switch (c.kind) {
       PerdixCylinderKind.gas => 'gas:${c.gasLabel}',
-      PerdixCylinderKind.oxygen => 'gas:${const GasMix(o2: 100).name}',
+      PerdixCylinderKind.oxygen => 'gas:${gasName(const GasMix(o2: 100))}',
       _ => c.kind.name,
     };
     final totals = <String, int>{};
@@ -389,12 +406,14 @@ class PerdixFaceResolver {
     if (_gasSegments.isEmpty) return null;
     for (final segment in _gasSegments) {
       if (t >= segment.startSeconds && t < segment.endSeconds) {
-        return segment.label;
+        return _gasName(segment.gasMix);
       }
     }
     // endSeconds is exclusive; the final second of the dive belongs to the
     // last segment.
-    return t >= _gasSegments.last.endSeconds ? _gasSegments.last.label : null;
+    return t >= _gasSegments.last.endSeconds
+        ? _gasName(_gasSegments.last.gasMix)
+        : null;
   }
 
   /// The active cylinder's reading, or null when it has none. The face shows

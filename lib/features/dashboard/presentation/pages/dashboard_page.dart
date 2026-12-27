@@ -33,6 +33,7 @@ import 'package:submersion/features/dashboard/presentation/widgets/dashboard_gri
 import 'package:submersion/features/dashboard/presentation/widgets/hero_header.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/home_lights.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/home_panel.dart';
+import 'package:submersion/features/dashboard/presentation/widgets/home_panel_row.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/quick_actions_card.dart';
 import 'package:submersion/features/demo_mode/presentation/widgets/demo_exit_entries.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_draft_providers.dart';
@@ -46,6 +47,7 @@ import 'package:submersion/features/species_id/presentation/widgets/species_batc
 import 'package:submersion/features/species_id/presentation/widgets/species_new_media_card.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/core/theme/spacing.dart';
+import 'package:submersion/shared/haptics/app_haptics.dart';
 
 /// Home as a technical dashboard (issue #4824): the welcome banner and the
 /// status lights, pinned above a grid of panels whose rows always run edge
@@ -159,54 +161,71 @@ class DashboardPage extends ConsumerWidget {
 
     return Scaffold(
       body: SafeArea(
+        bottom: false,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // The welcome banner and the lights stay above the scroll view,
             // so they hold their place while the panels scroll.
             const Padding(
-              padding: EdgeInsets.fromLTRB(12, 12, 12, 0),
+              padding: EdgeInsets.fromLTRB(
+                Spacing.s12,
+                Spacing.s12,
+                Spacing.s12,
+                0,
+              ),
               child: HeroHeader(),
             ),
             if (lights) const HomeLightsRow(),
             Expanded(
               child: RefreshIndicator(
-                onRefresh: () async => _refresh(ref),
+                onRefresh: AppHaptics.of(
+                  context,
+                ).refreshing(() async => _refresh(ref)),
                 child: CustomScrollView(
                   slivers: [
+                    // The gap under the pinned header. The lights' hit areas
+                    // already leave most of it, so the full 12 would double
+                    // it. Each card below brings the panels' own gap beneath
+                    // it, so a card with nothing to show takes its gap with
+                    // it and the panels always sit one panel gap under a card
+                    // (issue #5405).
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        height: lights ? Spacing.s2 : Spacing.s12,
+                      ),
+                    ),
                     // Demo mode's way out heads the page (issue #4436).
-                    const SliverToBoxAdapter(child: DemoModeDashboardCard()),
+                    const SliverToBoxAdapter(
+                      child: DemoModeDashboardCard(margin: _cardMargin),
+                    ),
                     // The species model offer, for a diver who would
-                    // otherwise never hear of it (issue #4881).
-                    const SliverToBoxAdapter(child: HomeSpeciesBanner()),
+                    // otherwise never hear of it (issue #4881). A banner,
+                    // so it runs edge to edge; only its gap is the page's.
+                    const SliverToBoxAdapter(
+                      child: HomeSpeciesBanner(
+                        margin: EdgeInsets.only(bottom: DashboardGrid.gap),
+                      ),
+                    ),
                     // New photos and videos not yet checked for species
                     // (issue #5127): an offer, never a run of its own.
                     const SliverToBoxAdapter(
-                      child: SpeciesNewMediaCard(
-                        margin: EdgeInsets.fromLTRB(
-                          Spacing.s12,
-                          Spacing.s12,
-                          Spacing.s12,
-                          0,
-                        ),
-                      ),
+                      child: SpeciesNewMediaCard(margin: _cardMargin),
                     ),
                     // Find species over many dives, while it runs (issue
                     // #5127): draws nothing otherwise.
                     const SliverToBoxAdapter(
-                      child: SpeciesBatchProgressCard(
-                        margin: EdgeInsets.fromLTRB(
-                          Spacing.s12,
-                          Spacing.s12,
-                          Spacing.s12,
-                          0,
-                        ),
-                      ),
+                      child: SpeciesBatchProgressCard(margin: _cardMargin),
                     ),
                     SliverPadding(
-                      // The lights' hit areas already leave a gap above the
-                      // first panel; the full 12 would double it.
-                      padding: EdgeInsets.fromLTRB(12, lights ? 2 : 12, 12, 12),
+                      // Keep home-indicator clearance inside the scrolling
+                      // content without shortening the viewport.
+                      padding: EdgeInsets.fromLTRB(
+                        Spacing.s12,
+                        0,
+                        Spacing.s12,
+                        Spacing.s12 + MediaQuery.paddingOf(context).bottom,
+                      ),
                       // The first-dive panel cannot be hidden, so an empty
                       // log keeps the grid even with every panel off. With
                       // dives, no panel to show (all off, or the ones on
@@ -221,13 +240,17 @@ class DashboardPage extends ConsumerWidget {
                                   rows.isEmpty ||
                                   rows.first.panels.first !=
                                       HomePanelType.keyNumbers,
+                              // A row like the others, so it closes up
+                              // under its buttons (issue #5818).
                               leading: noDives
-                                  ? SizedBox(
-                                      height: homeRowHeight(
+                                  ? HomePanelRow(
+                                      flexes: const [1],
+                                      gap: 0,
+                                      maxHeight: homeRowHeight(
                                         HomePanelHeight.medium,
                                         context,
                                       ),
-                                      child: const FirstDivePanel(),
+                                      children: const [FirstDivePanel()],
                                     )
                                   : null,
                             ),
@@ -241,6 +264,16 @@ class DashboardPage extends ConsumerWidget {
       ),
     );
   }
+
+  /// A card above the panels: the panels' 12-point gutters, and the gap
+  /// between the panels below it, so it sits as close to them as they sit to
+  /// each other (issue #5405).
+  static const _cardMargin = EdgeInsets.fromLTRB(
+    Spacing.s12,
+    0,
+    Spacing.s12,
+    DashboardGrid.gap,
+  );
 
   static Widget _panel(HomePanelType panel) => switch (panel) {
     HomePanelType.keyNumbers => const KeyNumbersPanel(),
@@ -294,12 +327,15 @@ class DashboardPage extends ConsumerWidget {
     ref.invalidate(homeActivityDaysProvider);
     ref.invalidate(homeMonthlyDivesProvider);
     ref.invalidate(homeSacSeriesProvider);
+    ref.invalidate(homeRecentRuntimesProvider);
+    ref.invalidate(homeRecentDepthsProvider);
+    ref.invalidate(homeRecentDaysProvider);
     ref.invalidate(homeAveragesProvider);
     ref.invalidate(homeGasMixProvider);
     ref.invalidate(homeDiveTypesProvider);
     ref.invalidate(homeTopBuddiesProvider);
     ref.invalidate(homeRecentSpeciesProvider);
-    ref.invalidate(homeLatestProfileProvider);
+    ref.invalidate(homeLatestDiveProvider);
     // Reads the documents itself, so it is not reached through the gauges.
     ref.invalidate(homeComingDueProvider);
     ref.invalidate(homeNewSpeciesThisYearProvider);
@@ -313,11 +349,15 @@ class DashboardPage extends ConsumerWidget {
 class _AllHiddenState extends StatelessWidget {
   const _AllHiddenState();
 
+  /// Above and below the message: far enough down that it sits in the
+  /// page's open space rather than tucked under the header.
+  static const double _inset = 96;
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 96),
+      padding: const EdgeInsets.symmetric(vertical: _inset),
       child: Column(
         children: [
           Text(
@@ -325,7 +365,7 @@ class _AllHiddenState extends StatelessWidget {
             style: Theme.of(context).textTheme.bodyLarge,
             textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: Spacing.s16),
           FilledButton.tonal(
             onPressed: () => context.push('/settings/appearance/home'),
             child: Text(l10n.dashboard_allHidden_customize),

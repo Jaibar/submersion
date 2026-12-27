@@ -319,18 +319,43 @@ void main() {
   group('the date of a fill', () {
     final plannedAt = DateTime.utc(2026, 6, 1, 9);
 
-    test('a same-day fill keeps the date as planned', () async {
+    // The planned start was a guess. Left on the row it showed in the dive
+    // list beside the computer's entry time on the dive's page (issue #5702).
+    test('a same-day fill starts the dive when the computer did', () async {
       final planned = await plannedDive(dateTime: plannedAt);
+      final dived = DateTime.utc(2026, 6, 1, 8, 38);
 
       await service.fill(
         targetDiveId: planned.id,
-        dive: download(startTime: DateTime.utc(2026, 6, 1, 9, 3)),
+        dive: download(startTime: dived),
         computerId: computerId,
       );
 
       final filled = await dives.getDiveById(planned.id);
       expect(
         filled?.dateTime.millisecondsSinceEpoch,
+        dived.millisecondsSinceEpoch,
+      );
+      expect(
+        filled?.entryTime?.millisecondsSinceEpoch,
+        dived.millisecondsSinceEpoch,
+      );
+    });
+
+    test('undoing a same-day fill puts the planned start back', () async {
+      final planned = await plannedDive(dateTime: plannedAt);
+
+      final outcome = await service.fill(
+        targetDiveId: planned.id,
+        dive: download(startTime: DateTime.utc(2026, 6, 1, 8, 38)),
+        computerId: computerId,
+      );
+      await service.undo(outcome);
+
+      final restored = await dives.getDiveById(planned.id);
+      expect(restored?.isPlanned, isTrue);
+      expect(
+        restored?.dateTime.millisecondsSinceEpoch,
         plannedAt.millisecondsSinceEpoch,
       );
     });
@@ -520,6 +545,51 @@ void main() {
     expect(filled?.tanks.single.startPressure, 200);
     expect(filled?.tanks.single.endPressure, 60);
     expect(filled?.tanks.single.volume, 12);
+  });
+
+  // A cylinder value the diver planned by hand is the computer's once the
+  // download reports it, as the dive's own values are (issue #5057).
+  group('cylinder marks', () {
+    Future<String?> marksAfterFill(List<DownloadedTank> tanks) async {
+      final planned = await plannedDive();
+      await db.customStatement(
+        "UPDATE dive_tanks SET start_pressure = 220, hand_set_fields = "
+        "'[\"gasMix\",\"startPressure\",\"volume\"]' WHERE dive_id = ?",
+        [planned.id],
+      );
+      await service.fill(
+        targetDiveId: planned.id,
+        dive: download(tanks: tanks),
+        computerId: computerId,
+      );
+      final row = await (db.select(
+        db.diveTanks,
+      )..where((t) => t.diveId.equals(planned.id))).getSingle();
+      return row.handSetFields;
+    }
+
+    test('a planned value the download reports loses its mark', () async {
+      expect(
+        await marksAfterFill(const [
+          DownloadedTank(
+            index: 0,
+            o2Percent: 32,
+            startPressure: 200,
+            endPressure: 60,
+          ),
+        ]),
+        '["gasMix","volume"]',
+      );
+    });
+
+    test('a planned value the download does not report keeps it', () async {
+      expect(
+        await marksAfterFill(const [
+          DownloadedTank(index: 0, o2Percent: 32, endPressure: 60),
+        ]),
+        '["gasMix","startPressure","volume"]',
+      );
+    });
   });
 
   test('end pressures follow the switch of the diver the plan belongs '
@@ -766,6 +836,37 @@ void main() {
       expect(filled.maxDepth, 18.4);
       expect(filled.runtime, const Duration(seconds: 2700));
       expect(filled.computerId, computerId);
+    });
+
+    // A draft starts when the diver tapped at the site; the computer's start
+    // is the record (issue #5702).
+    test('fill starts the draft when the computer did', () async {
+      final draft = await dives.createDive(
+        Dive(
+          id: '',
+          diverId: eric,
+          dateTime: DateTime.utc(2026, 6, 1, 9),
+          entryTime: DateTime.utc(2026, 6, 1, 9),
+          isDraft: true,
+        ),
+      );
+      final dived = DateTime.utc(2026, 6, 1, 9, 3);
+
+      await service.fill(
+        targetDiveId: draft.id,
+        dive: download(startTime: dived),
+        computerId: computerId,
+      );
+
+      final filled = (await dives.getDiveById(draft.id))!;
+      expect(
+        filled.dateTime.millisecondsSinceEpoch,
+        dived.millisecondsSinceEpoch,
+      );
+      expect(
+        filled.entryTime?.millisecondsSinceEpoch,
+        dived.millisecondsSinceEpoch,
+      );
     });
 
     test('undo puts the draft back', () async {

@@ -4,8 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:submersion/core/constants/feature_flags.dart';
+import 'package:submersion/features/media/presentation/providers/video_quality_settings_providers.dart';
 import 'package:submersion/features/media_store/presentation/pages/photos_videos_page.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
+import 'package:submersion/features/settings/presentation/providers/sync_providers.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/features/species_id/data/pack/species_pack_downloader.dart';
 import 'package:submersion/features/species_id/data/pack/species_pack_store.dart';
@@ -17,9 +19,12 @@ import 'package:submersion/features/species_id/domain/entities/naming_level.dart
 import 'package:submersion/features/species_id/domain/entities/species_pack_manifest.dart';
 import 'package:submersion/features/species_id/domain/entities/vision_analysis.dart';
 import 'package:submersion/features/species_id/presentation/pages/marine_life_identification_page.dart';
+import 'package:submersion/features/species_id/presentation/providers/linux_ffmpeg_providers.dart';
 import 'package:submersion/features/species_id/presentation/providers/species_download_prompt_providers.dart';
 import 'package:submersion/features/species_id/presentation/providers/species_id_providers.dart';
 import 'package:submersion/features/species_id/presentation/providers/species_pack_controller.dart';
+import 'package:submersion/features/species_id/presentation/widgets/scan_quality_section.dart';
+import 'package:submersion/l10n/arb/app_localizations.dart';
 
 import '../../../helpers/mock_providers.dart';
 import '../../../helpers/test_app.dart';
@@ -98,6 +103,7 @@ void main() {
     SpeciesPackState state, {
     List<dynamic> extra = const [],
     bool settle = true,
+    bool linux = false,
   }) async {
     final controller = _Controller(state);
     final overrides = await getBaseOverrides();
@@ -107,6 +113,9 @@ void main() {
         overrides: [
           ...overrides,
           speciesPackControllerProvider.overrideWith(() => controller),
+          // Pinned, so the host the suite runs on (Linux in CI) does not
+          // decide whether the ffmpeg hint shows (#5195).
+          isLinuxPlatformProvider.overrideWithValue(linux),
           identificationCleanupProvider.overrideWithValue(cleanup),
           mediaIdentificationServiceProvider.overrideWithValue(
             _SettlingService(),
@@ -128,6 +137,26 @@ void main() {
     return controller;
   }
 
+  // Issue #6158.
+  testWidgets('offers which version of a server video to scan, only where '
+      'videos are scanned', (tester) async {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    for (final (platform, offered) in [
+      (TargetPlatform.macOS, findsOneWidget),
+      (TargetPlatform.linux, findsNothing),
+    ]) {
+      debugDefaultTargetPlatformOverride = platform;
+      await pump(
+        tester,
+        const PackNotInstalled(bytes: 660000000, resumable: false),
+        extra: [serverVideosHereProvider.overrideWith((ref) async => true)],
+      );
+      expect(find.byType(ScanQualitySection), offered);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
+    debugDefaultTargetPlatformOverride = null;
+  });
+
   testWidgets('on Linux the page speaks of photos only', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
@@ -145,6 +174,149 @@ void main() {
     expect(find.text('Identify species when I open a photo'), findsOneWidget);
     expect(find.textContaining('photos and videos'), findsNothing);
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  group('ffmpeg on Linux (#5195)', () {
+    const hint =
+        'Install the full ffmpeg (on Fedora, from RPM Fusion) to identify '
+        'species in all your videos.';
+
+    testWidgets('without ffmpeg the page says how to scan videos', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await pump(
+        tester,
+        const PackNotInstalled(bytes: 660000000, resumable: false),
+        linux: true,
+        extra: [linuxFfmpegCheckProvider.overrideWith((ref) async => false)],
+      );
+      expect(find.text(hint), findsOneWidget);
+      expect(find.textContaining('photos and videos'), findsNothing);
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('with ffmpeg it speaks of photos and videos, with no hint', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      addTearDown(resetLinuxFfmpegFound);
+      await pump(
+        tester,
+        const PackNotInstalled(bytes: 660000000, resumable: false),
+        linux: true,
+        extra: [
+          linuxFfmpegCheckProvider.overrideWith((ref) async {
+            linuxFfmpegFound = true;
+            return true;
+          }),
+        ],
+      );
+      expect(find.text(hint), findsNothing);
+      expect(
+        find.text('Identify species when I open a photo or video'),
+        findsOneWidget,
+      );
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('with a limited ffmpeg it speaks of videos and keeps the '
+        'hint', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      addTearDown(resetLinuxFfmpegFound);
+      await pump(
+        tester,
+        const PackNotInstalled(bytes: 660000000, resumable: false),
+        linux: true,
+        extra: [
+          ffmpegProbeProvider.overrideWithValue(() async {
+            linuxFfmpegFound = true;
+            linuxFfmpegLimited = true;
+            return true;
+          }),
+        ],
+      );
+      expect(find.text(hint), findsOneWidget);
+      expect(
+        find.text('Identify species when I open a photo or video'),
+        findsOneWidget,
+      );
+      debugDefaultTargetPlatformOverride = null;
+    });
+
+    testWidgets('opening the page looks again even while another page holds '
+        'the answer', (tester) async {
+      var probes = 0;
+      final overrides = await getBaseOverrides();
+      final container = ProviderContainer(
+        overrides: [
+          ...overrides,
+          isLinuxPlatformProvider.overrideWithValue(true),
+          ffmpegProbeProvider.overrideWithValue(() async {
+            probes++;
+            return false;
+          }),
+          speciesPackControllerProvider.overrideWith(
+            () => _Controller(
+              const PackNotInstalled(bytes: 660000000, resumable: false),
+            ),
+          ),
+          identificationCleanupProvider.overrideWithValue(cleanup),
+          mediaIdentificationServiceProvider.overrideWithValue(
+            _SettlingService(),
+          ),
+          identificationCountProvider.overrideWith((ref) async => 214),
+          identificationCropBytesProvider.overrideWith((ref) async => 6100000),
+        ].cast(),
+      );
+      addTearDown(container.dispose);
+      // The Photos & videos page underneath keeps the check alive.
+      final below = container.listen(linuxFfmpegCheckProvider, (_, _) {});
+      addTearDown(below.close);
+      await container.read(linuxFfmpegCheckProvider.future);
+      expect(probes, 1);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            locale: Locale('en'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: MarineLifeIdentificationPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(probes, 2);
+    });
+
+    testWidgets('opening the page alone looks for ffmpeg once', (tester) async {
+      var probes = 0;
+      await pump(
+        tester,
+        const PackNotInstalled(bytes: 660000000, resumable: false),
+        linux: true,
+        extra: [
+          ffmpegProbeProvider.overrideWithValue(() async {
+            probes++;
+            return false;
+          }),
+        ],
+      );
+      expect(probes, 1);
+    });
+
+    testWidgets('off Linux there is never a hint', (tester) async {
+      await pump(
+        tester,
+        const PackNotInstalled(bytes: 660000000, resumable: false),
+        extra: [linuxFfmpegCheckProvider.overrideWith((ref) async => false)],
+      );
+      expect(find.text(hint), findsNothing);
+    });
   });
 
   testWidgets('opening the page checks the model', (tester) async {
@@ -296,6 +468,9 @@ void main() {
         overrides: [
           ...overrides,
           speciesPackControllerProvider.overrideWith(() => controller),
+          // Pinned, so the host the suite runs on (Linux in CI) does not
+          // decide whether the ffmpeg hint shows (#5195).
+          isLinuxPlatformProvider.overrideWithValue(false),
           identificationCleanupProvider.overrideWithValue(cleanup),
           mediaIdentificationServiceProvider.overrideWithValue(
             _SettlingService(),
@@ -384,6 +559,58 @@ void main() {
     expect(find.text('Try again'), findsOneWidget);
     expect(controller.refreshes, before + 1);
     expect(controller.downloads, 0);
+  });
+
+  testWidgets('a check that could not reach the server says so (issue '
+      '#5477)', (tester) async {
+    await pump(
+      tester,
+      const PackFailed(reason: PackDownloadFailure.network, bytes: 0),
+    );
+    expect(
+      find.text(
+        'Could not reach the download server. Check your connection and try '
+        'again.',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'The download did not finish. Try again to continue where it stopped.',
+      ),
+      findsNothing,
+    );
+  });
+
+  testWidgets('a check the server answered with an error does not blame the '
+      'connection', (tester) async {
+    await pump(
+      tester,
+      const PackFailed(reason: PackDownloadFailure.httpStatus, bytes: 0),
+    );
+    expect(
+      find.text(
+        'Could not reach the download server. Check your connection and try '
+        'again.',
+      ),
+      findsNothing,
+    );
+    expect(find.byKey(const ValueKey('species_id_retry')), findsOneWidget);
+  });
+
+  testWidgets('a download that stopped part way says it did not finish', (
+    tester,
+  ) async {
+    await pump(
+      tester,
+      const PackFailed(reason: PackDownloadFailure.network, bytes: 660),
+    );
+    expect(
+      find.text(
+        'The download did not finish. Try again to continue where it stopped.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a full disk says so', (tester) async {
@@ -691,7 +918,10 @@ void main() {
       await tester.pumpWidget(
         testApp(
           locale: const Locale('en'),
-          overrides: overrides,
+          overrides: [
+            ...overrides,
+            isLinuxPlatformProvider.overrideWithValue(false),
+          ],
           child: const PhotosVideosPage(),
         ),
       );

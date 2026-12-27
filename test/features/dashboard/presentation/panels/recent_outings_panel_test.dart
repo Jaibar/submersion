@@ -62,6 +62,19 @@ class _Toggle implements MediaSourceResolver {
   Future<VerifyResult> verify(MediaItem item) async => VerifyResult.available;
 }
 
+/// Serves a picture for every photo but those in [broken].
+class _SomeBroken extends _Toggle {
+  _SomeBroken(this.broken);
+
+  final Set<String> broken;
+
+  @override
+  Future<MediaSourceData> resolve(MediaItem item) async =>
+      broken.contains(item.id)
+      ? const UnavailableData(kind: UnavailableKind.notFound)
+      : BytesData(bytes: _png);
+}
+
 /// A small valid PNG.
 final _png = img.encodePng(img.Image(width: 4, height: 4));
 
@@ -201,6 +214,44 @@ void main() {
     expect(find.text('Dives'), findsOneWidget);
   });
 
+  // Issue #5258: on a grey page with white cards (Console light) the
+  // postcard was drawn in the page grey. It takes the panel's own colour,
+  // with a hairline edge so it still reads as a card on the panel.
+  testWidgets('a postcard is the panel colour with a hairline edge', (
+    tester,
+  ) async {
+    const page = Color(0xFFF0F2F5);
+    final theme = ThemeData(
+      colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue, surface: page),
+      cardTheme: const CardThemeData(color: Colors.white),
+    );
+    await pumpPanel(
+      tester,
+      const RecentOutingsPanel(),
+      width: 390,
+      height: 300,
+      theme: theme,
+      overrides: [
+        homeRecentOutingsProvider.overrideWith((ref) async => _many(1)),
+      ],
+    );
+    final material = tester.widget<Material>(
+      find
+          .descendant(
+            of: find.byType(OutingCard),
+            matching: find.byType(Material),
+          )
+          .first,
+    );
+    expect(material.color, Colors.white);
+    final shape = material.shape! as RoundedRectangleBorder;
+    final scheme = Theme.of(
+      tester.element(find.byType(OutingCard)),
+    ).colorScheme;
+    expect(shape.side.color, scheme.outlineVariant);
+    expect(shape.side.width, greaterThan(0));
+  });
+
   testWidgets('a coverless card draws the skyline', (tester) async {
     await _pump(tester, outings: () async => _many(1));
     expect(find.byType(OutingSkyline), findsOneWidget);
@@ -227,6 +278,101 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(find.byType(OutingSkyline), findsOneWidget);
+  });
+
+  // A trip's automatic photo may be on another device (issue #6062).
+  group('a cover that cannot be drawn', () {
+    MediaItem photo(String id) => MediaItem(
+      id: id,
+      mediaType: MediaType.photo,
+      sourceType: MediaSourceType.platformGallery,
+      takenAt: DateTime(2026, 5, 3),
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+
+    // Decoding runs outside the fake clock.
+    Future<void> settle(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    void readAgain(WidgetTester tester) => ProviderScope.containerOf(
+      tester.element(find.byType(RecentOutingsPanel)),
+    ).invalidate(homeRecentOutingsProvider);
+
+    Future<void> pumpCard(
+      WidgetTester tester,
+      Set<String> broken, {
+      MediaItem Function()? best,
+    }) async {
+      await _pump(
+        tester,
+        outings: () async => [
+          HomeOuting(
+            outing: _outing('o', tripId: 't'),
+            cover: best?.call() ?? photo('a'),
+            nextCovers: [photo('b')],
+          ),
+        ],
+        extra: [
+          mediaSourceResolverRegistryProvider.overrideWithValue(
+            MediaSourceResolverRegistry({
+              MediaSourceType.platformGallery: _SomeBroken(broken),
+            }),
+          ),
+        ],
+      );
+      await settle(tester);
+    }
+
+    testWidgets('gives way to the next', (tester) async {
+      await pumpCard(tester, {'a'});
+      expect(
+        tester.widget<MediaItemView>(find.byType(MediaItemView)).item.id,
+        'b',
+      );
+      expect(find.byType(OutingSkyline), findsNothing);
+    });
+
+    testWidgets('keeps the photo that stood in when the outings are read '
+        'again', (tester) async {
+      await pumpCard(tester, {'a'});
+      readAgain(tester);
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+        expect(
+          tester.widget<MediaItemView>(find.byType(MediaItemView)).item.id,
+          'b',
+        );
+        expect(find.byType(OutingSkyline), findsNothing);
+      }
+    });
+
+    testWidgets('is tried again once its own record changed', (tester) async {
+      final broken = {'a'};
+      var best = photo('a');
+      await pumpCard(tester, broken, best: () => best);
+
+      broken.clear();
+      best = best.copyWith(updatedAt: DateTime(2027));
+      readAgain(tester);
+      await settle(tester);
+      expect(
+        tester.widget<MediaItemView>(find.byType(MediaItemView)).item.id,
+        'a',
+      );
+    });
+
+    testWidgets('leaves the skyline once every one failed', (tester) async {
+      await pumpCard(tester, {'a', 'b'});
+      expect(find.byType(MediaItemView), findsNothing);
+      expect(find.byType(OutingSkyline), findsOneWidget);
+    });
   });
 
   testWidgets('a trip card opens the trip', (tester) async {
@@ -545,6 +691,85 @@ void main() {
       );
       expect(find.byType(OutingSitesMap), findsOneWidget);
       expect(find.byType(OutingSkyline), findsNothing);
+    });
+
+    testWidgets('a tap on the map opens the outing', (tester) async {
+      final nav = await _pump(
+        tester,
+        outings: () async => [HomeOuting(outing: sited('pr'))],
+      );
+      // The map takes pointers only over its credits; the card's InkWell
+      // under it takes this tap, so it is no hit on the map itself.
+      await tester.tap(find.byType(OutingSitesMap), warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(nav.location, '/trips/t');
+    });
+
+    // Each tile source requires visible credit, and the map's credits
+    // start folded into an info button, which has to stay tappable.
+    testWidgets('the map\'s tile credits open from its info button', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        outings: () async => [HomeOuting(outing: sited('pr'))],
+      );
+      final close = find.descendant(
+        of: find.byType(OutingSitesMap),
+        matching: find.byIcon(Icons.cancel_outlined),
+      );
+      expect(close, findsNothing);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(OutingSitesMap),
+          matching: find.byIcon(Icons.info_outlined),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open: the credits show with the button that folds them away.
+      expect(close, findsOneWidget);
+      expect(find.textContaining('OpenStreetMap'), findsWidgets);
+    });
+
+    // The fade turns solid at the bottom, where the credits button sits: a
+    // button drawn under it is a tap target the diver cannot see.
+    testWidgets('the map\'s tile credits are drawn above the cover\'s fade', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        outings: () async => [HomeOuting(outing: sited('pr'))],
+      );
+      final fade = find.descendant(
+        of: find.byType(OutingCard),
+        matching: find.byWidgetPredicate(
+          (w) =>
+              w is DecoratedBox &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).gradient is LinearGradient,
+        ),
+      );
+      expect(fade, findsOneWidget);
+      final credits = find.descendant(
+        of: find.byType(OutingSitesMap),
+        matching: find.byIcon(Icons.info_outlined),
+      );
+
+      // A stack paints its children in order, so a depth-first walk of the
+      // card's render tree is the order they are drawn in.
+      final drawn = <RenderObject>[];
+      void walk(RenderObject r) {
+        drawn.add(r);
+        r.visitChildren(walk);
+      }
+
+      walk(tester.renderObject(find.byType(OutingCard)));
+      expect(
+        drawn.indexOf(tester.renderObject(credits)),
+        greaterThan(drawn.indexOf(tester.renderObject(fade))),
+      );
     });
 
     testWidgets('is the skyline when no site has a position', (tester) async {

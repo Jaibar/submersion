@@ -17,11 +17,19 @@ class HomeAverages {
 }
 
 /// One species and how many of the counted dives it was seen on.
+///
+/// [name] is the stored `common_name`, English for a built-in; [id] lets the
+/// panel show the catalog translation instead.
 class SpeciesSighting {
+  final String id;
   final String name;
   final int diveCount;
 
-  const SpeciesSighting({required this.name, required this.diveCount});
+  const SpeciesSighting({
+    required this.id,
+    required this.name,
+    required this.diveCount,
+  });
 }
 
 /// The read queries behind the Home panels (issue #4824), kept beside the
@@ -29,7 +37,8 @@ class SpeciesSighting {
 ///
 /// None takes a filter: Home shows the diver's whole log, whatever the
 /// Insights page is filtered to. All apply the stats scope (no planned,
-/// draft or excluded dives), as the year stats do.
+/// draft or excluded dives), as the year stats do, but for
+/// [getDailyLoggedDiveCounts], which says why.
 extension InsightsRepositoryHome on InsightsRepository {
   /// Dives per calendar day from [from] to [to], both days included. Keys
   /// are local midnights; days with no dives are absent.
@@ -39,6 +48,43 @@ extension InsightsRepositoryHome on InsightsRepository {
   /// own date, as the calendar matrix does.
   Future<Map<DateTime, int>> getDailyDiveCounts({
     String? diverId,
+    required DateTime from,
+    required DateTime to,
+  }) => _countsByDay(
+    'dive_date_time',
+    DiveStatsScope.predicate(alias: 'dives'),
+    diverId: diverId,
+    from: from,
+    to: to,
+  );
+
+  /// Every logged dive per calendar day from [from] to [to], for the last dive
+  /// tile, whose number and name come from the newest dive of the log. Days go
+  /// by the entry time where there is one, as that dive's do.
+  ///
+  /// stats-scope-exempt: it says when the diver last dived, not how much, so a
+  /// dive left out of the statistics still counts. Only plans are left out.
+  Future<Map<DateTime, int>> getDailyLoggedDiveCounts({
+    String? diverId,
+    required DateTime from,
+    required DateTime to,
+  }) => _countsByDay(
+    _diveStart,
+    'dives.is_planned = 0',
+    diverId: diverId,
+    from: from,
+    to: to,
+  );
+
+  /// A dive's start as the dive list sorts it.
+  static const String _diveStart = 'COALESCE(entry_time, dive_date_time)';
+
+  /// The dives matching [scope] on each day of [from] to [to], a dive's day
+  /// read from [start].
+  Future<Map<DateTime, int>> _countsByDay(
+    String start,
+    String scope, {
+    required String? diverId,
     required DateTime from,
     required DateTime to,
   }) async {
@@ -58,11 +104,11 @@ extension InsightsRepositoryHome on InsightsRepository {
           .customSelect(
             '''
         SELECT
-          strftime('%Y-%m-%d', dive_date_time / 1000, 'unixepoch') AS day,
+          strftime('%Y-%m-%d', $start / 1000, 'unixepoch') AS day,
           COUNT(*) AS count
         FROM dives
-        WHERE dive_date_time >= ? AND dive_date_time < ?
-        $diverFilter${DiveStatsScope.and(alias: 'dives')}
+        WHERE $start >= ? AND $start < ?
+        $diverFilter AND $scope
         GROUP BY day
         ''',
             variables: [
@@ -107,6 +153,63 @@ extension InsightsRepositoryHome on InsightsRepository {
         : sorted.sublist(sorted.length - limit);
   }
 
+  /// The newest [limit] dives' measured runtimes in seconds, oldest first. A
+  /// dive with only a bottom time has no runtime to report, so it is left
+  /// out and does not use up the limit.
+  Future<List<double>> getRecentRuntimeSeconds({
+    String? diverId,
+    required int limit,
+  }) => _recentPositiveValues(
+    measuredRuntimeSecondsSql('dives'),
+    diverId: diverId,
+    limit: limit,
+  );
+
+  /// The newest [limit] dives' maximum depths in metres, oldest first,
+  /// leaving out dives with none.
+  Future<List<double>> getRecentMaxDepths({
+    String? diverId,
+    required int limit,
+  }) =>
+      _recentPositiveValues('dives.max_depth', diverId: diverId, limit: limit);
+
+  /// The SQL [expression] over `dives` for the newest [limit] dives where it
+  /// is above zero, oldest first. Newest as the dive list has it, so the last
+  /// value is the last dive's even among dives that start at one moment.
+  Future<List<double>> _recentPositiveValues(
+    String expression, {
+    required String? diverId,
+    required int limit,
+  }) async {
+    try {
+      final diverFilter = diverId != null ? 'AND diver_id = ?' : '';
+      final rows = await _db
+          .customSelect(
+            '''
+        SELECT CAST($expression AS REAL) AS value
+        FROM dives
+        WHERE $expression > 0
+        $diverFilter${DiveStatsScope.and(alias: 'dives')}
+        ORDER BY $_diveStart DESC, COALESCE(dive_number, 0) DESC, id DESC
+        LIMIT ?
+        ''',
+            variables: [
+              if (diverId != null) Variable<String>(diverId),
+              Variable<int>(limit),
+            ],
+          )
+          .get();
+      return [for (final row in rows.reversed) row.read<double>('value')];
+    } catch (e, stackTrace) {
+      _log.error(
+        'Failed to get recent dive values',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      rethrow;
+    }
+  }
+
   /// Average maximum depth and measured runtime over dives on or after
   /// [since].
   Future<HomeAverages> getAveragesSince({
@@ -149,11 +252,11 @@ extension InsightsRepositoryHome on InsightsRepository {
     }
   }
 
-  /// The diver's deepest dive in [year], with its site's name, or the dive's
-  /// own name when it has no site: the Home deepest tile names that dive and
-  /// opens it. Null when no dive that year has a depth. Ties go to the
-  /// newest dive.
-  Future<({String id, String? site})?> getDeepestDiveOfYear(
+  /// The diver's deepest dive in [year], with what it goes by: its own
+  /// name, or its site's name when it has none, as its card names it (issue
+  /// #5470). The Home deepest tile names that dive and opens it. Null when
+  /// no dive that year has a depth. Ties go to the newest dive.
+  Future<({String id, String? title})?> getDeepestDiveOfYear(
     int year, {
     String? diverId,
   }) async {
@@ -168,7 +271,7 @@ extension InsightsRepositoryHome on InsightsRepository {
             '''
         SELECT
           d.id AS id,
-          COALESCE(NULLIF(TRIM(ds.name), ''), NULLIF(TRIM(d.name), '')) AS site
+          COALESCE(NULLIF(TRIM(d.name), ''), NULLIF(TRIM(ds.name), '')) AS title
         FROM dives d
         LEFT JOIN dive_sites ds ON ds.id = d.site_id
         WHERE d.dive_date_time >= ? AND d.dive_date_time < ?
@@ -187,7 +290,7 @@ extension InsightsRepositoryHome on InsightsRepository {
       if (row == null) return null;
       return (
         id: row.read<String>('id'),
-        site: row.readNullable<String>('site'),
+        title: row.readNullable<String>('title'),
       );
     } catch (e, stackTrace) {
       _log.error(
@@ -218,7 +321,8 @@ extension InsightsRepositoryHome on InsightsRepository {
           SELECT s.species_id, MIN(d.dive_date_time) AS first_seen
           FROM sightings s
           JOIN dives d ON d.id = s.dive_id
-          WHERE 1 = 1 $diverFilter${DiveStatsScope.and(alias: 'd')}
+          WHERE ${notGroupSql('s.species_id')}
+            $diverFilter${DiveStatsScope.and(alias: 'd')}
           GROUP BY s.species_id
         )
         WHERE first_seen >= ?
@@ -241,18 +345,22 @@ extension InsightsRepositoryHome on InsightsRepository {
   }
 
   /// Species seen on the diver's newest [recentDives] dives, ranked by the
-  /// number of those dives each was seen on, at most [limit].
+  /// number of those dives each was seen on, at most [limit] (every one when
+  /// null).
+  ///
+  /// Ties fall back to the stored English name. A caller showing translated
+  /// names re-sorts and cuts the list itself, so it reads with no limit.
   Future<List<SpeciesSighting>> getRecentSpeciesSightings({
     String? diverId,
     required int recentDives,
-    required int limit,
+    required int? limit,
   }) async {
     try {
       final diverFilter = diverId != null ? 'AND diver_id = ?' : '';
       final rows = await _db
           .customSelect(
             '''
-        SELECT sp.common_name AS name, COUNT(DISTINCT s.dive_id) AS dives
+        SELECT sp.id AS id, sp.common_name AS name, COUNT(DISTINCT s.dive_id) AS dives
         FROM sightings s
         JOIN species sp ON sp.id = s.species_id
         WHERE s.dive_id IN (
@@ -261,6 +369,7 @@ extension InsightsRepositoryHome on InsightsRepository {
           ORDER BY dive_date_time DESC
           LIMIT ?
         )
+          AND sp.is_group = 0
         GROUP BY sp.id
         ORDER BY dives DESC, sp.common_name
         LIMIT ?
@@ -268,13 +377,15 @@ extension InsightsRepositoryHome on InsightsRepository {
             variables: [
               if (diverId != null) Variable<String>(diverId),
               Variable<int>(recentDives),
-              Variable<int>(limit),
+              // SQLite reads a negative LIMIT as no limit.
+              Variable<int>(limit ?? -1),
             ],
           )
           .get();
       return [
         for (final row in rows)
           SpeciesSighting(
+            id: row.read<String>('id'),
             name: row.read<String>('name'),
             diveCount: row.read<int>('dives'),
           ),

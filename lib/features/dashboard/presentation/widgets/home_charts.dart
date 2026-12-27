@@ -2,8 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:submersion/core/theme/spacing.dart';
 import 'package:submersion/core/theme/status_colors.dart';
+import 'package:submersion/features/dashboard/presentation/widgets/home_bar_edge_axis.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/home_panel.dart';
+import 'package:submersion/features/dashboard/presentation/widgets/home_tile_charts.dart';
 
 // Small charts for the Home panels. Plain painters rather than a charting
 // package: at this size a chart needs no axes, legends or touch handling,
@@ -141,16 +144,43 @@ class HomeBars extends StatelessWidget {
   /// Small text over each bar, such as its count. Empty draws none.
   final List<String> valueLabels;
 
+  /// Labels for the edges between the bars, one more than there are bars,
+  /// in place of [labels]: for bars that are ranges (depth bands), whose
+  /// edges ("40") are shorter than their spans ("40-50m"). Thinned where
+  /// they would collide; see [HomeBarEdgeAxis].
+  final List<String> edgeLabels;
+
+  /// Appended to the last edge label drawn ("m", "ft").
+  final String edgeUnit;
+
+  /// Draws a faint stub for a zero, so a run of empty months still reads as
+  /// a year with gaps rather than as a few loose bars.
+  final bool markEmpty;
+
+  /// Grows the bars down from the top, as depths read from the surface.
+  final bool hanging;
+
   const HomeBars(
     this.values, {
     this.labels = const [],
     this.colors,
     this.valueLabels = const [],
+    this.edgeLabels = const [],
+    this.edgeUnit = '',
+    this.markEmpty = false,
+    this.hanging = false,
     super.key,
   });
 
   @override
   Widget build(BuildContext context) {
+    // One label per edge: a list one short (a label per bar) would
+    // otherwise draw no labels at all, without a word.
+    assert(
+      edgeLabels.isEmpty || edgeLabels.length == values.length + 1,
+      'edgeLabels needs one label per bar edge: ${values.length + 1}, '
+      'not ${edgeLabels.length}',
+    );
     final theme = Theme.of(context);
     final labelStyle = theme.textTheme.labelSmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
@@ -182,7 +212,7 @@ class HomeBars extends StatelessWidget {
         painter
           ..text = TextSpan(
             text: v,
-            style: DefaultTextStyle.of(context).style.merge(style),
+            style: homeChartMeasureStyle(context, style),
           )
           ..layout();
         if (painter.width > column) return false;
@@ -229,10 +259,14 @@ class HomeBars extends StatelessWidget {
               values,
               HomePanel.accentOf(context) ?? theme.colorScheme.primary,
               colors: colors,
+              empty: markEmpty ? homeEmptyMarkColor(theme.colorScheme) : null,
+              hanging: hanging,
             ),
           ),
         ),
-        if (labels.isNotEmpty) ...[
+        if (edgeLabels.length == values.length + 1)
+          HomeBarEdgeAxis(labels: edgeLabels, unit: edgeUnit, style: labelStyle)
+        else if (labels.isNotEmpty) ...[
           const SizedBox(height: 2),
           // Left to right in every language, as the painter draws the bars:
           // a row mirrored for a right-to-left locale would put each label
@@ -263,7 +297,23 @@ class _BarsPainter extends CustomPainter {
   final Color color;
   final List<Color>? colors;
 
-  _BarsPainter(this.values, this.color, {this.colors});
+  /// The colour of a zero's stub, or null to draw none.
+  final Color? empty;
+  final bool hanging;
+
+  _BarsPainter(
+    this.values,
+    this.color, {
+    this.colors,
+    this.empty,
+    this.hanging = false,
+  });
+
+  static const double _stub = Spacing.s2;
+
+  /// The least a bar draws among stubs, so one dive in a month never stands
+  /// lower than none beside a month of twenty.
+  static const double _leastAmongStubs = Spacing.s4;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -273,15 +323,33 @@ class _BarsPainter extends CustomPainter {
     final gap = math.min(4.0, slot * 0.25);
     final perBar = colors;
     for (var i = 0; i < values.length; i++) {
-      final h = hi <= 0 ? 0.0 : values[i] / hi * size.height;
-      if (h <= 0) continue;
+      final value = hi <= 0 ? 0.0 : values[i] / hi * size.height;
+      final none = value <= 0;
+      if (none && empty == null) continue;
+      final h = none
+          ? _stub
+          : empty == null
+          ? value
+          : math.max(value, _leastAmongStubs);
       final paint = Paint()
-        ..color = perBar != null && i < perBar.length ? perBar[i] : color;
+        ..color = none
+            ? empty!
+            : perBar != null && i < perBar.length
+            ? perBar[i]
+            : color;
+      const round = Radius.circular(Radii.r2);
       canvas.drawRRect(
         RRect.fromRectAndCorners(
-          Rect.fromLTWH(i * slot + gap / 2, size.height - h, slot - gap, h),
-          topLeft: const Radius.circular(2),
-          topRight: const Radius.circular(2),
+          Rect.fromLTWH(
+            i * slot + gap / 2,
+            hanging ? 0 : size.height - h,
+            slot - gap,
+            h,
+          ),
+          topLeft: hanging ? Radius.zero : round,
+          topRight: hanging ? Radius.zero : round,
+          bottomLeft: hanging ? round : Radius.zero,
+          bottomRight: hanging ? round : Radius.zero,
         ),
         paint,
       );
@@ -292,6 +360,8 @@ class _BarsPainter extends CustomPainter {
   bool shouldRepaint(_BarsPainter old) =>
       old.values != values ||
       old.color != color ||
+      old.empty != empty ||
+      old.hanging != hanging ||
       !listEquals(old.colors, colors);
 }
 
@@ -301,6 +371,11 @@ enum HomeBarTone { accent, ok, warn, alert }
 /// [fraction] (0 to 1) of the width; no bar when [fraction] is null.
 class HomeBarRow extends StatelessWidget {
   final String label;
+
+  /// A second, quieter line under the label, such as what tells same-named
+  /// gear apart (issue #5622), drawn in the label's muted colour. Null draws
+  /// none.
+  final Widget? detail;
   final String value;
   final double? fraction;
   final HomeBarTone tone;
@@ -315,8 +390,13 @@ class HomeBarRow extends StatelessWidget {
 
   static const Key markerKey = ValueKey('home-bar-marker');
 
+  /// The space under each row, before the next. A list that shows rows
+  /// whole (`HomeWholeRows`) lets it fall past the panel's edge.
+  static const double bottomPadding = Spacing.s6;
+
   const HomeBarRow({
     required this.label,
+    this.detail,
     required this.value,
     required this.fraction,
     this.tone = HomeBarTone.accent,
@@ -340,7 +420,7 @@ class HomeBarRow extends StatelessWidget {
         };
     final text = theme.textTheme.bodySmall;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.only(bottom: bottomPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -375,6 +455,11 @@ class HomeBarRow extends StatelessWidget {
               ],
             ),
           ),
+          if (detail case final d?)
+            DefaultTextStyle.merge(
+              style: text?.copyWith(color: scheme.onSurfaceVariant),
+              child: d,
+            ),
           if (fraction case final f?) ...[
             const SizedBox(height: 3),
             // Only a row with a marker takes the taller track it needs, so

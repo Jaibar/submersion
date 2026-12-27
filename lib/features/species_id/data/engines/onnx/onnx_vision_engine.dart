@@ -13,10 +13,13 @@ import 'package:submersion/features/species_id/data/engines/onnx/device_crash_gu
 import 'package:submersion/features/species_id/data/engines/onnx/device_memory.dart';
 import 'package:submersion/features/species_id/data/engines/onnx/device_memory_io.dart';
 import 'package:submersion/features/species_id/data/engines/onnx/flutter_image_decoder.dart';
+import 'package:submersion/features/species_id/data/engines/onnx/ffmpeg_frame_reader.dart';
 import 'package:submersion/features/species_id/data/engines/onnx/frame_reader.dart';
 import 'package:submersion/features/species_id/data/engines/onnx/hardware_engines.dart';
 import 'package:submersion/features/species_id/data/engines/onnx/onnx_worker.dart';
+import 'package:submersion/features/species_id/data/engines/onnx/pipeline/detector_reading.dart';
 import 'package:submersion/features/species_id/data/engines/onnx/pipeline/pixels.dart';
+import 'package:submersion/features/species_id/data/services/species_item_timing.dart';
 import 'package:submersion/features/species_id/domain/entities/media_identification.dart';
 import 'package:submersion/features/species_id/domain/entities/video_detections.dart';
 import 'package:submersion/features/species_id/domain/entities/vision_analysis.dart';
@@ -91,7 +94,7 @@ class OnnxVisionEngine
                : null),
        _customWorker = worker,
        _decode = decode ?? decodeForAnalysis,
-       _frames = frames ?? const ChannelFrameReader(),
+       _frames = frames ?? _defaultFrames(platform ?? defaultTargetPlatform),
        _lifecycle = lifecycle ?? (() => WidgetsBinding.instance.lifecycleState),
        _deviceMemory =
            deviceMemory ??
@@ -154,6 +157,10 @@ class OnnxVisionEngine
 
   Future<OnnxWorkerHandle>? _worker;
   VisionModels? _loaded;
+
+  /// Whether this load's people detector failure has been logged (issue
+  /// #5887): once per load, not once per photo or frame.
+  bool _peopleFailureLogged = false;
   Future<void> _tail = Future.value();
   bool _observing = false;
 
@@ -195,6 +202,7 @@ class OnnxVisionEngine
   Future<void> load(VisionModels models) => _serial(() async {
     if (_loaded == models) return;
     _loaded = null;
+    _peopleFailureLogged = false;
     final device = await _fromWorker((await _workerHandle()).load(models));
     _log.info('Marine life models open on ${device ?? 'an unknown device'}');
     _loadedOn = _deviceNamed(device);
@@ -211,10 +219,35 @@ class OnnxVisionEngine
       if (_loaded == null) {
         throw const VisionEngineException(VisionEngineException.notLoaded);
       }
+      SpeciesItemTiming.current?.step('queueEngine');
       final encoded = bytes ?? await _readPhoto(path!);
+      SpeciesItemTiming.current?.step('read');
       final image = await _decode(encoded);
+      SpeciesItemTiming.current?.step('decode(${image.width}x${image.height})');
       final result = await _ran((await _workerHandle()).analyze(image));
+      _notePeopleFailure(result.analysis.peopleFailure);
+      final embedTotal = result.embedMs.fold<double>(0, (a, b) => a + b);
+      SpeciesItemTiming.current?.step(
+        'worker[detect=${result.detectMs.round()} '
+        'embed=${embedTotal.round()}x${result.embedMs.length}]',
+      );
       return result.analysis;
+    });
+  }
+
+  @override
+  Future<PeopleAnalysis> detectPeople({String? path, Uint8List? bytes}) {
+    if ((path == null) == (bytes == null)) {
+      throw ArgumentError('Pass exactly one of path and bytes');
+    }
+    return _serial(() async {
+      if (_loaded == null) {
+        throw const VisionEngineException(VisionEngineException.notLoaded);
+      }
+      final image = await _decode(bytes ?? await _readPhoto(path!));
+      final result = await _ran((await _workerHandle()).detectPeople(image));
+      _notePeopleFailure(result.peopleFailure);
+      return result;
     });
   }
 
@@ -239,6 +272,8 @@ class OnnxVisionEngine
     required int startMs,
     required int endMs,
     required int sampleIntervalMs,
+    bool animals = true,
+    bool people = false,
     void Function(int ms)? onFrame,
   }) async {
     _checkVideoRuns();
@@ -252,6 +287,7 @@ class OnnxVisionEngine
       try {
         final end = endMs < video.durationMs ? endMs : video.durationMs;
         final frames = <FrameDetections>[];
+        String? peopleFailure;
         var next = startMs;
         while (next < end) {
           await _checkVideoAllowed();
@@ -279,31 +315,29 @@ class OnnxVisionEngine
           while (next <= frame.ms) {
             next += sampleIntervalMs;
           }
-          final boxes = await _ran(worker.detect(frame.image));
+          final found = await _ran(
+            worker.detect(frame.image, animals: animals, people: people),
+          );
+          final seen = found.people;
+          peopleFailure = found.peopleFailure ?? peopleFailure;
           frames.add(
             FrameDetections(
               ms: frame.ms,
-              boxes: [
-                for (final b in boxes)
-                  DetectedBox(
-                    box: IdentificationBox(
-                      x: b.x,
-                      y: b.y,
-                      width: b.w,
-                      height: b.h,
-                    ),
-                    score: b.score,
-                  ),
-              ],
+              boxes: [for (final b in found.boxes) _detected(b)],
+              people: seen == null
+                  ? null
+                  : [for (final b in seen) _detected(b)],
             ),
           );
           onFrame?.call(frame.ms);
         }
+        _notePeopleFailure(peopleFailure);
         return VideoDetections(
           width: video.width,
           height: video.height,
           durationMs: video.durationMs,
           frames: frames,
+          peopleFailure: peopleFailure,
         );
       } finally {
         await _frames.close(video.handle);
@@ -511,7 +545,8 @@ class OnnxVisionEngine
     return _workerHandle();
   }
 
-  /// Linux has no video player in the app, so nothing scans a video there.
+  /// Linux reads frames through `ffmpeg`, so it scans videos only where
+  /// that is installed ([visionVideoRuns]).
   void _checkVideoRuns() {
     if (!visionVideoRuns(_platform)) {
       throw const VisionEngineException('unsupported', 'no video here');
@@ -545,6 +580,13 @@ class OnnxVisionEngine
     }
   }
 
+  /// Linux reads frames through `ffmpeg` (issue #5195); Android and
+  /// Windows through their native readers.
+  static FrameReader _defaultFrames(TargetPlatform platform) =>
+      platform == TargetPlatform.linux
+      ? FfmpegFrameReader()
+      : const ChannelFrameReader();
+
   static DeviceMemory _defaultMemory(
     TargetPlatform platform,
     FrameReader frames,
@@ -574,4 +616,16 @@ class OnnxVisionEngine
     _tail = result.then<void>((_) {}, onError: (Object _) {});
     return result;
   }
+
+  /// Logs why the people detector does not run, once per load.
+  void _notePeopleFailure(String? reason) {
+    if (reason == null || _peopleFailureLogged) return;
+    _peopleFailureLogged = true;
+    _log.warning('The people detector does not run: $reason');
+  }
+
+  static DetectedBox _detected(PipelineBox b) => DetectedBox(
+    box: IdentificationBox(x: b.x, y: b.y, width: b.w, height: b.h),
+    score: b.score,
+  );
 }

@@ -1,3 +1,4 @@
+import 'package:submersion/features/trips/domain/entities/trip_cost.dart';
 import 'package:submersion/core/data/visibility/shared_item_policy.dart';
 import 'package:submersion/core/query/domain/query_subject.dart';
 import 'package:submersion/features/agent_access/data/documents/document_dates.dart';
@@ -13,8 +14,10 @@ import 'package:submersion/features/checklists/domain/entities/trip_checklist_se
 import 'package:submersion/features/trips/domain/entities/itinerary_day.dart';
 import 'package:submersion/features/trips/domain/entities/liveaboard_details.dart';
 import 'package:submersion/features/trips/domain/entities/trip.dart';
+import 'package:submersion/features/trips/domain/entities/trip_course_link.dart';
 import 'package:submersion/features/trips/domain/entities/trip_cylinder.dart';
 import 'package:submersion/features/trips/domain/entities/trip_cylinder_event.dart';
+import 'package:submersion/features/trips/domain/entities/trip_site_wish.dart';
 
 final _tripScope = rootScope(QuerySubject.trips);
 final _viaTrip = viaParent('trips', 'trip_id', _tripScope);
@@ -26,7 +29,7 @@ List<RecordEntry> tripEntries(RecordRepositories r) => [
     name: 'trips',
     table: 'trips',
     scope: _tripScope,
-    orderBy: 'r0.start_date DESC',
+    orderBy: 'r0.start_date IS NULL, r0.start_date DESC',
     load: (ids, load) => loadEachOrAll(
       ids,
       r.trips.getTripById,
@@ -108,6 +111,48 @@ List<RecordEntry> tripEntries(RecordRepositories r) => [
     byParents: (trips) => eachParent(trips, r.itineraryDays.getByTripId),
     document: itineraryDayDocument,
     summaryKeys: const ['trip_id', 'day_number', 'day_date', 'day_type'],
+  ),
+  childEntity<TripSiteWish>(
+    r,
+    name: 'trip_site_wishes',
+    table: 'trip_site_wishes',
+    scope: _viaTrip,
+    parentColumn: 'trip_id',
+    orderBy: 'r0.trip_id, r0.created_at',
+    idOf: (w) => w.id,
+    byParents: (trips) => eachParent(trips, r.siteWishes.getByTripId),
+    document: tripSiteWishDocument,
+    summaryKeys: const ['trip_id', 'site_id', 'checked_off'],
+  ),
+  // A diver's own courses on trips (issue #5913): a course is one profile's,
+  // so another profile's on a shared trip is never read.
+  RecordEntity<TripCourseLink>(
+    name: 'trip_courses',
+    table: 'trip_courses',
+    scope: viaParent('courses', 'course_id', rootScope(QuerySubject.courses)),
+    parentColumn: 'trip_id',
+    orderBy: 'r0.trip_id, r0.created_at',
+    load: (ids, _) => loadEach(ids, r.tripCourses.getById),
+    document: tripCourseDocument,
+    summaryKeys: const ['trip_id', 'course_id', 'days'],
+  ),
+  // A diver's own cost lines on trips (issue #5286): another profile's
+  // money on a shared trip is never read.
+  RecordEntity<TripCost>(
+    name: 'trip_costs',
+    table: 'trip_costs',
+    scope: owned(),
+    parentColumn: 'trip_id',
+    orderBy: 'r0.trip_id, r0.sort_order',
+    load: (ids, _) => loadEach(ids, r.tripCosts.getById),
+    document: tripCostDocument,
+    summaryKeys: const [
+      'trip_id',
+      'description',
+      'total',
+      'currency',
+      'status',
+    ],
   ),
   childEntity<LiveaboardDetails>(
     r,

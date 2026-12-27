@@ -1,3 +1,4 @@
+import 'package:clock/clock.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:submersion/core/constants/enums.dart';
 import 'package:submersion/features/dashboard/presentation/home_panels.dart';
@@ -9,6 +10,8 @@ import 'package:submersion/features/equipment/domain/entities/equipment_item.dar
 import 'package:submersion/features/equipment/domain/entities/service_clock_status.dart';
 import 'package:submersion/features/equipment/domain/entities/service_kind.dart';
 import 'package:submersion/features/equipment/domain/entities/service_schedule.dart';
+import 'package:submersion/features/equipment/domain/services/gear_display_names.dart';
+import 'package:submersion/features/trips/domain/entities/trip.dart';
 
 final _now = DateTime(2026, 11, 20);
 
@@ -123,6 +126,85 @@ void main() {
       expect(bars.first.fraction, 1);
       expect(bars.first.status.severity, ServiceClockSeverity.overdue);
     });
+
+    test('tells same-named gear apart and names the service due', () {
+      ({EquipmentItem item, List<ServiceClockStatus> statuses}) tank(
+        String id,
+        String serial,
+      ) => (
+        item: EquipmentItem(
+          id: id,
+          name: 'HP100',
+          type: EquipmentType.tank,
+          serialNumber: serial,
+        ),
+        statuses: [
+          _clock(
+            anchor: DateTime(2025, 11, 1),
+            dueDate: DateTime(2026, 11, 1),
+            severity: ServiceClockSeverity.overdue,
+          ),
+        ],
+      );
+      final bars = gearServiceBars([
+        tank('a', '111'),
+        tank('b', '222'),
+        // A namesake with no schedule still counts as a namesake.
+        (
+          item: const EquipmentItem(
+            id: 'c',
+            name: 'HP100',
+            type: EquipmentType.tank,
+            serialNumber: '333',
+          ),
+          statuses: const <ServiceClockStatus>[],
+        ),
+        _gear('reg', [
+          _clock(
+            anchor: DateTime(2025, 11, 1),
+            dueDate: DateTime(2026, 11, 1),
+            severity: ServiceClockSeverity.overdue,
+          ),
+        ]),
+      ]);
+      final byId = {for (final b in bars) b.itemId: b};
+      expect(byId['a']!.itemName, 'HP100');
+      expect(byId['a']!.marks, [const GearSerialMark('111')]);
+      expect(byId['b']!.marks, [const GearSerialMark('222')]);
+      expect(byId['reg']!.marks, isEmpty);
+      expect(byId['a']!.status.kind.name, 'Annual service');
+    });
+
+    test('a lone item whose namesake is not due still gets its identifier', () {
+      final bars = gearServiceBars([
+        (
+          item: const EquipmentItem(
+            id: 'a',
+            name: 'HP100',
+            type: EquipmentType.tank,
+            serialNumber: '111',
+          ),
+          statuses: [
+            _clock(
+              anchor: DateTime(2025, 11, 1),
+              dueDate: DateTime(2026, 11, 1),
+              severity: ServiceClockSeverity.overdue,
+            ),
+          ],
+        ),
+        (
+          item: const EquipmentItem(
+            id: 'b',
+            name: 'HP100',
+            type: EquipmentType.tank,
+            serialNumber: '222',
+          ),
+          statuses: const <ServiceClockStatus>[],
+        ),
+      ]);
+      expect(bars.single.itemName, 'HP100');
+      expect(bars.single.marks, [const GearSerialMark('111')]);
+    });
   });
 
   group('comingDueItems', () {
@@ -158,7 +240,40 @@ void main() {
         max: 3,
       );
       expect(items.map((i) => i.name), ['Nitrox', 'reg', 'DAN']);
+      expect(items[1].serviceKind, 'Annual service');
+      expect(items.first.serviceKind, isNull);
       expect(items.first.kind, ComingDueKind.certification);
+    });
+
+    test('tells same-named gear apart (#5622)', () {
+      ({EquipmentItem item, List<ServiceClockStatus> statuses}) tank(
+        String id,
+        String serial,
+        DateTime due,
+      ) => (
+        item: EquipmentItem(
+          id: id,
+          name: 'HP100',
+          type: EquipmentType.tank,
+          serialNumber: serial,
+        ),
+        statuses: [_clock(anchor: DateTime(2026), dueDate: due)],
+      );
+      final items = comingDueItems(
+        clocks: [
+          tank('a', '111', DateTime(2026, 12, 11)),
+          tank('b', '222', DateTime(2027, 1, 11)),
+        ],
+        insurance: null,
+        certifications: const [],
+        documents: const [],
+        now: _now,
+      );
+      expect(items.map((i) => i.name), ['HP100', 'HP100']);
+      expect(items.map((i) => i.marks), [
+        [const GearSerialMark('111')],
+        [const GearSerialMark('222')],
+      ]);
     });
 
     test('documents and certifications long expired are left out', () {
@@ -194,21 +309,6 @@ void main() {
     });
   });
 
-  group('downsample', () {
-    test('keeps the ends and never exceeds the maximum', () {
-      final values = [for (var i = 0; i < 1000; i++) i.toDouble()];
-      final out = downsample(values, 120);
-      expect(out.length, lessThanOrEqualTo(120));
-      expect(out.first, 0);
-      expect(out.last, 999);
-    });
-
-    test('short lists come back unchanged', () {
-      expect(downsample(const [1, 2, 3], 120), [1, 2, 3]);
-      expect(downsample(const [], 120), isEmpty);
-    });
-  });
-
   group('HomeKeyNumbers.has', () {
     test('a tile with no value is absent', () {
       const n = HomeKeyNumbers(careerDives: 0, careerTimeSeconds: 0);
@@ -218,6 +318,87 @@ void main() {
       expect(n.has(HomeKeyNumber.avgSac), isFalse);
       expect(n.has(HomeKeyNumber.nextTrip), isFalse);
       expect(n.has(HomeKeyNumber.species), isFalse);
+    });
+  });
+
+  group('homeRecentDays', () {
+    test('one count per day, oldest first, ending today', () {
+      final days = homeRecentDays({
+        DateTime(2026, 11, 20): 2,
+        DateTime(2026, 10, 22): 1,
+        DateTime(2026, 10, 21): 5,
+      }, _now);
+      expect(days, hasLength(30));
+      expect(days.last, 2);
+      expect(days.first, 1);
+      expect(days.where((n) => n > 0), hasLength(2));
+    });
+
+    test('crosses a daylight saving change without losing a day', () {
+      // Stepped by calendar day, not by 24 hours.
+      final days = homeRecentDays({
+        for (var d = 1; d <= 31; d++) DateTime(2026, 3, d): 1,
+      }, DateTime(2026, 3, 31, 22));
+      expect(days, everyElement(1));
+    });
+  });
+
+  group('HomeKeyNumbers.newSpeciesShare', () {
+    HomeKeyNumbers n(int? species, int? fresh) => HomeKeyNumbers(
+      careerDives: 1,
+      careerTimeSeconds: 1,
+      species: species,
+      newSpeciesThisYear: fresh,
+    );
+
+    test('is this year\'s share of every species seen', () {
+      expect(n(400, 100).newSpeciesShare, 0.25);
+      expect(n(8, 8).newSpeciesShare, 1);
+      expect(n(8, 0).newSpeciesShare, 0);
+    });
+
+    test('is unknown without both counts', () {
+      expect(n(null, 3).newSpeciesShare, isNull);
+      expect(n(0, 0).newSpeciesShare, isNull);
+      expect(n(8, null).newSpeciesShare, isNull);
+    });
+  });
+
+  group('HomeKeyNumbers.tripProgress', () {
+    double? progress({int? since, DateTime? start, bool trip = true}) =>
+        withClock(
+          Clock.fixed(_now),
+          () => HomeKeyNumbers(
+            careerDives: 1,
+            careerTimeSeconds: 1,
+            daysSinceLastDive: since,
+            nextTrip: !trip
+                ? null
+                : Trip(
+                    id: 't',
+                    name: 'Roatan',
+                    startDate: start,
+                    endDate: start,
+                    createdAt: _now,
+                    updatedAt: _now,
+                  ),
+          ).tripProgress,
+        );
+
+    test('is how far today is from the last dive to the trip', () {
+      expect(progress(since: 10, start: DateTime(2026, 12, 20)), 0.25);
+      expect(progress(since: 0, start: DateTime(2026, 12, 20)), 0);
+      expect(progress(since: 10, start: _now), 1);
+      expect(progress(since: 0, start: _now), 1);
+    });
+
+    test('a last dive dated ahead of today starts the track', () {
+      expect(progress(since: -3, start: DateTime(2026, 12, 20)), 0);
+    });
+
+    test('is unknown without a trip or a last dive', () {
+      expect(progress(since: 10, trip: false), isNull);
+      expect(progress(start: DateTime(2026, 12, 20)), isNull);
     });
   });
 

@@ -14,6 +14,7 @@ void main() {
   late Set<String> libraryHere;
   late List<List<String>> chunksAsked;
   late List<GeoPoint?> locationsAsked;
+  Set<String>? diversNeeded;
 
   MediaItem item(
     String id,
@@ -55,6 +56,12 @@ void main() {
     canApply: () => canApply,
     libraryOriginalHere: (m) async => libraryHere.contains(m.id),
     fileExists: (path) => path == '/here.jpg',
+    diversNeeded: diversNeeded == null
+        ? null
+        : (items) async => {
+            for (final m in items)
+              if (diversNeeded!.contains(m.id)) m.id,
+          },
     chunkSize: chunkSize,
   );
 
@@ -75,6 +82,43 @@ void main() {
     libraryHere = {'c1'};
     chunksAsked = [];
     locationsAsked = [];
+    diversNeeded = null;
+  });
+
+  group('divers (issue #5887)', () {
+    test('counts divers-only items', () async {
+      upToDate = {'a1', 'a2', 'b1'};
+      diversNeeded = {'a2', 'b1'};
+
+      final plan = await planner().plan(['d1', 'd2']).last;
+
+      expect(plan.dives.map((d) => d.diveId), ['d1', 'd2']);
+      expect(plan.dives.map((d) => d.diversOnly), [1, 1]);
+      expect(plan.toLookAt, 2);
+      expect(plan.diversOnly, 2);
+      // The video not on this device is downloaded for its divers.
+      expect(plan.notOnDevice, 1);
+    });
+
+    test('planner counts no divers without a detector', () async {
+      upToDate = {'a1', 'a2', 'b1'};
+
+      final plan = await planner().plan(['d1', 'd2']).last;
+
+      expect(plan.dives, isEmpty);
+      expect(plan.diversOnly, 0);
+    });
+
+    test('Home\'s hint counts no divers', () async {
+      upToDate = {'a1', 'a2', 'b1'};
+      diversNeeded = {'a2', 'b1'};
+
+      final plan = await planner()
+          .plan(['d1', 'd2'], countNotOnDevice: false, withDivers: false)
+          .last;
+
+      expect(plan.dives, isEmpty);
+    });
   });
 
   test('counts photos and videos of every dive, in order', () async {
@@ -83,6 +127,9 @@ void main() {
     expect(plan.dives.map((d) => d.diveId), ['d1', 'd2', 'd3']);
     // A signature is neither: it is not looked at.
     expect(plan.dives.first.items, 2);
+    // Its videos, run after the photos of every dive (issue #5406).
+    expect(plan.dives.map((d) => d.videos), [1, 0, 0]);
+    expect(plan.recheckDives.map((d) => d.videos), [1, 0, 0]);
     expect(plan.toLookAt, 5);
     expect(plan.items, 5);
     expect(plan.divesAsked, 4);

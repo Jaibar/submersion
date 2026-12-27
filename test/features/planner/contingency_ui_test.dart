@@ -9,6 +9,7 @@ import 'package:submersion/features/dive_log/domain/entities/dive.dart';
 import 'package:submersion/features/dive_planner/presentation/providers/dive_planner_providers.dart';
 import 'package:submersion/features/planner/domain/entities/dive_plan.dart'
     as domain;
+import 'package:submersion/features/planner/domain/entities/turn_rule_choice.dart';
 import 'package:submersion/features/planner/presentation/providers/plan_canvas_providers.dart';
 import 'package:submersion/features/planner/presentation/widgets/contingency_chips.dart';
 import 'package:submersion/features/planner/presentation/widgets/contingency_settings_section.dart';
@@ -35,6 +36,19 @@ List<dynamic> _overrides() => [
   ...plannerResultsInline(),
   settingsProvider.overrideWith((ref) => _TestSettingsNotifier()),
 ];
+
+/// Leaves only a linear descent, so the plan has no bottom a time delta can
+/// lengthen. The quick plan's one leg includes the descent (#5183), so
+/// removing a leg would empty the plan instead.
+void _dropBottom(ProviderContainer container) {
+  final leg = container.read(divePlanNotifierProvider).segments.last;
+  container
+      .read(divePlanNotifierProvider.notifier)
+      .updateSegment(
+        leg.id,
+        leg.copyWith(splitAtConfiguredRate: false, durationSeconds: 150),
+      );
+}
 
 void main() {
   testWidgets('selecting a deviation ghosts a second profile line', (
@@ -114,8 +128,7 @@ void main() {
 
     // Drop the bottom: only the linear descent is left, so a time delta has
     // nothing to lengthen and the time chips go, along with the preview.
-    final hold = container.read(divePlanNotifierProvider).segments.last;
-    notifier.removeSegment(hold.id);
+    _dropBottom(container);
     await tester.pumpAndSettle();
 
     expect(find.text('Base'), findsOneWidget);
@@ -157,8 +170,7 @@ void main() {
         .read(contingencySelectionProvider.notifier)
         .selectDeviation('longer');
     // The bottom goes while the chips are not on screen.
-    final hold = container.read(divePlanNotifierProvider).segments.last;
-    notifier.removeSegment(hold.id);
+    _dropBottom(container);
 
     showChips.value = true;
     await tester.pumpAndSettle();
@@ -189,8 +201,7 @@ void main() {
 
     // Edited elsewhere (the segment list, say) while the chart is not shown.
     // Only the +time toggle goes; +depth still applies without a bottom.
-    final hold = container.read(divePlanNotifierProvider).segments.last;
-    notifier.removeSegment(hold.id);
+    _dropBottom(container);
     await tester.pump();
     expect(container.read(contingencySelectionProvider).deviationKey, 'deeper');
 
@@ -204,8 +215,7 @@ void main() {
     container
         .read(contingencySelectionProvider.notifier)
         .selectDeviation('deeper');
-    final newHold = container.read(divePlanNotifierProvider).segments.last;
-    notifier.removeSegment(newHold.id);
+    _dropBottom(container);
     await tester.pump();
     expect(container.read(contingencySelectionProvider).deviationKey, 'deeper');
     expect(container.read(selectedContingencyProvider), isNotNull);
@@ -654,9 +664,7 @@ void main() {
     expect(container.read(divePlanNotifierProvider).deviationTimeMinutes, 12);
 
     // Pick a turn-pressure rule from the dropdown.
-    await tester.tap(
-      find.byType(DropdownButtonFormField<domain.TurnPressureRule?>),
-    );
+    await tester.tap(find.byType(DropdownButtonFormField<TurnRuleChoice?>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Thirds').last);
     await tester.pumpAndSettle();
@@ -666,9 +674,7 @@ void main() {
     );
 
     // Custom exposes a fraction field.
-    await tester.tap(
-      find.byType(DropdownButtonFormField<domain.TurnPressureRule?>),
-    );
+    await tester.tap(find.byType(DropdownButtonFormField<TurnRuleChoice?>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Custom').last);
     await tester.pumpAndSettle();

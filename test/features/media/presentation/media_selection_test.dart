@@ -22,13 +22,16 @@ import 'package:submersion/features/dive_log/presentation/providers/dive_reposit
 import 'package:submersion/features/divers/presentation/providers/diver_providers.dart';
 import 'package:submersion/features/equipment/data/repositories/gear_photo_repository.dart';
 import 'package:submersion/features/equipment/presentation/providers/gear_photo_providers.dart';
+import 'package:submersion/features/media/data/repositories/cover_photo_repository.dart';
 import 'package:submersion/features/media/data/repositories/media_repository.dart';
 import 'package:submersion/features/media/data/services/media_unlink_service.dart';
 import 'package:submersion/features/media/presentation/pages/media_library_view.dart';
 import 'package:submersion/features/media/presentation/pages/media_viewer_page.dart';
+import 'package:submersion/features/media/presentation/providers/cover_photo_providers.dart';
 import 'package:submersion/features/media/presentation/providers/media_library_providers.dart';
 import 'package:submersion/features/media/presentation/providers/media_providers.dart';
 import 'package:submersion/features/media/presentation/providers/media_resolver_providers.dart';
+import 'package:submersion/features/media/presentation/providers/media_bytes_providers.dart';
 import 'package:submersion/features/media/presentation/providers/resolved_asset_providers.dart';
 import 'package:submersion/features/media/data/services/asset_resolution_service.dart'
     show ResolutionStatus;
@@ -145,12 +148,16 @@ class _RecordingMediaRepo implements MediaRepository {
   }
 
   @override
-  Future<void> unlinkFromDive(List<String> mediaIds) async {
+  Future<void> unlinkFromDive(
+    List<String> mediaIds,
+    String diveId, {
+    bool notify = true,
+  }) async {
     unlinkedFromDive.addAll(mediaIds);
   }
 
   @override
-  Future<void> unlinkFromSite(List<String> mediaIds) async {
+  Future<void> unlinkFromSite(List<String> mediaIds, String siteId) async {
     unlinkedFromSite.addAll(mediaIds);
   }
 
@@ -168,6 +175,15 @@ class _RecordingMediaRepo implements MediaRepository {
 
 /// Clears no covers: this file runs without a database.
 class _NoCovers implements GearPhotoRepository {
+  @override
+  Future<void> clearCoversNaming(Iterable<String> mediaIds) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Clears no site, dive or trip covers: this file runs without a database.
+class _NoRecordCovers implements CoverPhotoRepository {
   @override
   Future<void> clearCoversNaming(Iterable<String> mediaIds) async {}
 
@@ -251,6 +267,7 @@ void main() {
       return ProviderScope(
         overrides: [
           gearPhotoRepositoryProvider.overrideWithValue(_NoCovers()),
+          coverPhotoRepositoryProvider.overrideWithValue(_NoRecordCovers()),
           if (unlinkService != null)
             mediaUnlinkServiceProvider.overrideWithValue(
               unlinkService(mediaRepo),
@@ -671,7 +688,7 @@ void main() {
         ),
         // The grid's thumbnails stay unresolvable; only the share's
         // full-resolution read has to succeed.
-        resolvedFullResolutionProvider.overrideWith(
+        exportBytesProvider.overrideWith(
           (ref, MediaItem arg) async => ResolvedAssetResult(
             bytes: Uint8List.fromList([1, 2, 3, 4]),
             status: ResolutionStatus.resolved,
@@ -753,7 +770,7 @@ void main() {
                 MediaSourceType.localFile: _UnavailableResolver(),
               }),
             ),
-            resolvedFullResolutionProvider.overrideWith(
+            exportBytesProvider.overrideWith(
               (ref, MediaItem arg) async => const ResolvedAssetResult(
                 status: ResolutionStatus.unavailable,
               ),

@@ -16,6 +16,7 @@ import 'package:submersion/features/media/domain/value_objects/verify_result.dar
 import 'package:submersion/features/media/presentation/pages/media_viewer_page.dart';
 import 'package:submersion/features/media/presentation/providers/media_resolver_providers.dart';
 import 'package:submersion/features/media/presentation/providers/resolved_asset_providers.dart';
+import 'package:submersion/features/media/presentation/providers/video_playback_providers.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:submersion/l10n/arb/app_localizations.dart';
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
@@ -157,6 +158,13 @@ void useVideoPlatform(VideoPlayerPlatform platform) {
 /// opens it; it only has to be a valid path on every OS (issue #2279).
 String tempVideoPath(String id) => p.join(Directory.systemTemp.path, '$id.mp4');
 
+/// The clips here are stand-ins the fake player never opens, so they need
+/// not exist: reading one's first byte is taken as done. Playback reads a
+/// linked file before it plays it (issue #5492).
+final standInVideoFilesOpen = videoFileProbeProvider.overrideWithValue(
+  (_) async {},
+);
+
 MediaItem video(String id) => MediaItem(
   id: id,
   mediaType: MediaType.video,
@@ -171,7 +179,8 @@ MediaItem video(String id) => MediaItem(
 /// Opens the viewer on one clip ('v1'), or on [mediaList] at 'v1', played by
 /// a fresh [FakeVideoPlatform], initialized and ready, and returns the
 /// platform ([platform] when given). [overrides] go on top of the harness's
-/// own.
+/// own. [resolvedFile] finds the file each clip plays from; left out, every
+/// clip has a stand-in.
 Future<FakeVideoPlatform> pumpVideoViewer(
   WidgetTester tester,
   SharedPreferences prefs, {
@@ -180,6 +189,7 @@ Future<FakeVideoPlatform> pumpVideoViewer(
   FakeVideoPlatform? platform,
   Duration? initialVideoPosition,
   String? focusSpeciesId,
+  Future<String?> Function(Ref ref, MediaItem item)? resolvedFile,
 }) async {
   final player = platform ?? FakeVideoPlatform();
   useVideoPlatform(player);
@@ -193,8 +203,9 @@ Future<FakeVideoPlatform> pumpVideoViewer(
               MediaSourceType.localFile: UnavailableVideoResolver(),
             }),
           ),
+          standInVideoFilesOpen,
           resolvedFilePathProvider.overrideWith(
-            (ref, MediaItem arg) async => tempVideoPath('v1'),
+            resolvedFile ?? (ref, MediaItem arg) async => tempVideoPath('v1'),
           ),
           ...overrides,
         ],

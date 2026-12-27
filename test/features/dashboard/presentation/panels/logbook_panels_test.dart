@@ -16,9 +16,18 @@ import 'package:submersion/features/dashboard/presentation/providers/home_panel_
 import 'package:submersion/features/dashboard/presentation/providers/media_ribbon_providers.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/home_charts.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
+import 'package:submersion/features/dive_log/domain/entities/dive_data_source.dart';
+import 'package:submersion/features/dive_log/domain/entities/gas_switch.dart';
+import 'package:submersion/features/dive_log/domain/entities/source_profile.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_draft_providers.dart';
+import 'package:submersion/features/dive_log/presentation/providers/dive_providers.dart';
+import 'package:submersion/features/dive_log/presentation/providers/gas_switch_providers.dart';
+import 'package:submersion/features/dive_log/presentation/providers/profile_analysis_provider.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/dive_profile_chart_host.dart';
 import 'package:submersion/features/media/domain/entities/media_item.dart';
 import 'package:submersion/features/media/domain/entities/media_source_type.dart';
+import 'package:submersion/features/media/presentation/providers/media_providers.dart';
+import 'package:submersion/features/media/presentation/providers/media_thumbnail_scale_provider.dart';
 import 'package:submersion/features/media/presentation/widgets/media_item_view.dart';
 import 'package:submersion/features/dive_sites/domain/entities/dive_site.dart';
 import 'package:submersion/features/insights/data/repositories/insights_repository.dart';
@@ -81,57 +90,99 @@ void main() {
   });
 
   group('latest profile', () {
-    testWidgets('draws the profile and opens the dive', (tester) async {
+    // A dive with a real profile draws the dive page's chart, compact and
+    // read-only (issue #5401).
+    final profiled = _dives.first.copyWith(
+      profile: const [
+        DiveProfilePoint(timestamp: 0, depth: 0),
+        DiveProfilePoint(timestamp: 600, depth: 18.4),
+        DiveProfilePoint(timestamp: 3000, depth: 5),
+        DiveProfilePoint(timestamp: 3120, depth: 0),
+      ],
+    );
+
+    List<Object> chartOverrides(Dive dive) => [
+      homeLatestDiveProvider.overrideWith((ref) async => dive),
+      diveProvider(dive.id).overrideWith((ref) async => dive),
+      diveDataSourcesProvider(
+        dive.id,
+      ).overrideWith((ref) async => <DiveDataSource>[]),
+      sourceProfilesProvider(
+        dive.id,
+      ).overrideWith((ref) async => <String, SourceProfile>{}),
+      gasSwitchesProvider(
+        dive.id,
+      ).overrideWith((ref) async => <GasSwitchWithTank>[]),
+      mediaForDiveProvider(dive.id).overrideWith((ref) async => <MediaItem>[]),
+      sourceProfileAnalysisProvider((
+        diveId: dive.id,
+        sourceId: null,
+      )).overrideWith((ref) async => null),
+    ];
+
+    testWidgets('draws the compact chart under its summary', (tester) async {
+      await pumpPanel(
+        tester,
+        const LatestProfilePanel(),
+        height: 260,
+        overrides: chartOverrides(profiled),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.textContaining('Salt Pier'), findsOneWidget);
+      final host = tester.widget<DiveProfileChartHost>(
+        find.byType(DiveProfileChartHost),
+      );
+      expect(host.compact, isTrue);
+      expect(
+        find.ancestor(
+          of: find.byType(DiveProfileChartHost),
+          matching: find.byType(IgnorePointer),
+        ),
+        findsWidgets,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    // The chart must not swallow the tap: anywhere on it opens the dive.
+    testWidgets('a tap on the chart itself opens the dive', (tester) async {
       final nav = await pumpPanel(
         tester,
         const LatestProfilePanel(),
-        overrides: [
-          homeLatestProfileProvider.overrideWith(
-            (ref) async => (
-              dive: _dives.first,
-              points: [(0.0, 0.0), (600.0, 18.4), (3000.0, 5.0), (3120.0, 0.0)],
-            ),
-          ),
-        ],
+        height: 260,
+        overrides: chartOverrides(profiled),
       );
-      expect(find.textContaining('Salt Pier'), findsOneWidget);
-      await tester.tap(find.byType(LatestProfilePanel));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tapAt(tester.getCenter(find.byType(DiveProfileChartHost)));
       await tester.pumpAndSettle();
       expect(nav.location, '/dives/d3');
     });
 
-    // Plotted against the sample times, so uneven spacing keeps its shape.
-    testWidgets('the profile is drawn against its sample times', (
-      tester,
-    ) async {
+    testWidgets('a dive with one sample says so', (tester) async {
       await pumpPanel(
         tester,
         const LatestProfilePanel(),
-        overrides: [
-          homeLatestProfileProvider.overrideWith(
-            (ref) async => (
-              dive: _dives.first,
-              points: [(0.0, 0.0), (120.0, 18.4), (2400.0, 5.0), (2580.0, 0.0)],
-            ),
+        overrides: chartOverrides(
+          _dives.first.copyWith(
+            profile: const [DiveProfilePoint(timestamp: 0, depth: 3)],
           ),
-        ],
-      );
-      final line = tester.widget<HomeSparkline>(find.byType(HomeSparkline));
-      expect(line.values, [0.0, 18.4, 5.0, 0.0]);
-      expect(line.xs, [0.0, 120.0, 2400.0, 2580.0]);
-    });
-
-    testWidgets('a dive with no samples says so', (tester) async {
-      await pumpPanel(
-        tester,
-        const LatestProfilePanel(),
-        overrides: [
-          homeLatestProfileProvider.overrideWith(
-            (ref) async => (dive: _dives.first, points: <(double, double)>[]),
-          ),
-        ],
+        ),
       );
       expect(find.text('No profile data for this dive'), findsOneWidget);
+      expect(find.byType(DiveProfileChartHost), findsNothing);
+    });
+
+    testWidgets('a phone at large text lays out', (tester) async {
+      await pumpPanel(
+        tester,
+        const LatestProfilePanel(),
+        width: 390,
+        height: 260,
+        textScale: 1.5,
+        overrides: chartOverrides(profiled),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(DiveProfileChartHost), findsOneWidget);
+      expect(tester.takeException(), isNull);
     });
   });
 
@@ -228,8 +279,12 @@ void main() {
       overrides: [
         homeRecentSpeciesProvider.overrideWith(
           (ref) async => const [
-            SpeciesSighting(name: 'Green turtle', diveCount: 6),
-            SpeciesSighting(name: 'French angelfish', diveCount: 5),
+            SpeciesSighting(id: 'turtle', name: 'Green turtle', diveCount: 6),
+            SpeciesSighting(
+              id: 'angel',
+              name: 'French angelfish',
+              diveCount: 5,
+            ),
           ],
         ),
         homeSpeciesCountProvider.overrideWith((ref) async => 143),
@@ -237,6 +292,51 @@ void main() {
     );
     expect(find.text('Green turtle'), findsOneWidget);
     expect(find.text('143 total'), findsOneWidget);
+  });
+
+  // Issue #656: built-in species render in the diver's language, and a tie
+  // on the cut is broken by the name on screen, not the stored English one.
+  testWidgets('species seen lately are named and cut in the locale', (
+    tester,
+  ) async {
+    await pumpPanel(
+      tester,
+      const SpeciesSeenPanel(),
+      locale: const Locale('de'),
+      overrides: [
+        homeRecentSpeciesProvider.overrideWith(
+          // The query's order: count, then the stored English name.
+          (ref) async => const [
+            SpeciesSighting(
+              id: 'sp_green_sea_turtle',
+              name: 'Green Sea Turtle',
+              diveCount: 4,
+            ),
+            SpeciesSighting(
+              id: 'sp_great_white_shark',
+              name: 'Great White Shark',
+              diveCount: 2,
+            ),
+            SpeciesSighting(
+              id: 'sp_nurse_shark',
+              name: 'Nurse Shark',
+              diveCount: 2,
+            ),
+            SpeciesSighting(
+              id: 'sp_whale_shark',
+              name: 'Whale Shark',
+              diveCount: 2,
+            ),
+          ],
+        ),
+        homeSpeciesCountProvider.overrideWith((ref) async => 4),
+      ],
+    );
+    expect(find.text('Suppenschildkröte'), findsOneWidget);
+    expect(find.text('Atlantischer Ammenhai'), findsOneWidget);
+    expect(find.text('Walhai'), findsOneWidget);
+    expect(find.text('Weißer Hai'), findsNothing);
+    expect(find.text('Whale Shark'), findsNothing);
   });
 
   testWidgets('the first-dive panel offers to log or import', (tester) async {
@@ -335,7 +435,7 @@ void main() {
               id: 'p1',
               mediaType: MediaType.photo,
               sourceType: MediaSourceType.platformGallery,
-              filePath: '/tmp/p1.jpg',
+              filePath: 'p1.jpg',
               takenAt: DateTime(2026, 7, 1),
               createdAt: DateTime(2026, 7, 1),
               updatedAt: DateTime(2026, 7, 1),
@@ -349,8 +449,9 @@ void main() {
     expect(nav.location, '/media');
   });
 
-  // Home shows a grid of small tiles: each decodes a thumbnail sized to its
-  // tile, never the full-resolution original.
+  // Home shows small tiles: each asks for a thumbnail at the library's size
+  // step for its tile, in points (the view turns them into pixels), never
+  // the full-resolution original.
   testWidgets('recent media decodes thumbnails sized to their tiles', (
     tester,
   ) async {
@@ -366,7 +467,7 @@ void main() {
                 diveId: 'd1',
                 mediaType: MediaType.photo,
                 sourceType: MediaSourceType.platformGallery,
-                filePath: '/tmp/p$i.jpg',
+                filePath: 'p$i.jpg',
                 takenAt: DateTime(2026, 7, 1),
                 createdAt: DateTime(2026, 7, 1),
                 updatedAt: DateTime(2026, 7, 1),
@@ -377,15 +478,54 @@ void main() {
     );
     final views = find.byType(MediaItemView);
     expect(views, findsWidgets);
-    final dpr = tester.view.devicePixelRatio;
     for (final e in views.evaluate()) {
       final view = e.widget as MediaItemView;
       final tile = tester.getSize(find.byWidget(view));
       expect(view.thumbnail, isTrue);
-      expect(view.targetSize, isNotNull);
+      expect(view.targetSize, mediaThumbnailDecodeTarget(tile));
+    }
+  });
+
+  // Issue #5258: each tile is its photo's shape, so nothing is cropped.
+  testWidgets('recent media tiles keep each photo and video at its shape', (
+    tester,
+  ) async {
+    MediaItem item(String id, MediaType type, int width, int height) =>
+        MediaItem(
+          id: id,
+          diveId: 'd1',
+          mediaType: type,
+          sourceType: MediaSourceType.platformGallery,
+          filePath: '$id.jpg',
+          width: width,
+          height: height,
+          takenAt: DateTime(2026, 7, 1),
+          createdAt: DateTime(2026, 7, 1),
+          updatedAt: DateTime(2026, 7, 1),
+        );
+    final media = [
+      item('landscape', MediaType.photo, 3000, 2000),
+      item('portrait', MediaType.photo, 2000, 3000),
+      item('video', MediaType.video, 1920, 1080),
+      item('square', MediaType.photo, 1000, 1000),
+    ];
+    await pumpPanel(
+      tester,
+      const PhotosPanel(),
+      // Tall enough for two rows, so all four show.
+      width: 500,
+      height: 300,
+      overrides: [recentMediaProvider.overrideWith((ref) async => media)],
+    );
+    final views = find.byType(MediaItemView);
+    expect(views, findsNWidgets(media.length));
+    for (final e in views.evaluate()) {
+      final view = e.widget as MediaItemView;
+      final tile = tester.getSize(find.byWidget(view));
       expect(
-        view.targetSize!.longestSide,
-        lessThanOrEqualTo(tile.longestSide * dpr + 0.5),
+        tile.width / tile.height,
+        moreOrLessEquals(view.item.width! / view.item.height!, epsilon: 0.02),
+        reason: view.item.id,
       );
     }
   });
@@ -447,15 +587,110 @@ void main() {
       tester,
       const LatestProfilePanel(),
       overrides: [
-        homeLatestProfileProvider.overrideWith(
-          (ref) async => (
-            dive: _dives.first,
-            points: [(0.0, 0.0), (600.0, 18.4), (3120.0, 0.0)],
-          ),
-        ),
+        homeLatestDiveProvider.overrideWith((ref) async => _dives.first),
       ],
     );
     expect(find.textContaining(RegExp(r'^18\.4')), findsOneWidget);
+  });
+
+  // Recent dives goes by a dive's name, as its card does, under a Dive
+  // column; a dive with no name keeps its site (issue #5470).
+  group('recent dives by name', () {
+    final dives = [
+      Dive(
+        id: 'd412',
+        diveNumber: 412,
+        dateTime: DateTime.utc(2026, 11, 8),
+        name: 'Deep Dive #3',
+        site: const DiveSite(id: 's', name: 'Salt Pier'),
+      ),
+      Dive(
+        id: 'd411',
+        diveNumber: 411,
+        dateTime: DateTime.utc(2026, 11, 7),
+        name: '   ',
+        site: const DiveSite(id: 'h', name: 'Hilma Hooker'),
+      ),
+    ];
+
+    testWidgets('names the dive under a Dive column', (tester) async {
+      await pumpPanel(
+        tester,
+        const RecentDivesPanel(),
+        width: 900,
+        locale: const Locale('en'),
+        overrides: [recentDivesProvider.overrideWith((ref) async => dives)],
+      );
+      expect(find.text('DIVE'), findsOneWidget);
+      expect(find.text('SITE'), findsNothing);
+      expect(find.text('Deep Dive #3'), findsOneWidget);
+      expect(find.text('Salt Pier'), findsNothing);
+      expect(find.text('Hilma Hooker'), findsOneWidget);
+    });
+
+    testWidgets('the screen reader hears the name first', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumpPanel(
+        tester,
+        const RecentDivesPanel(),
+        width: 900,
+        locale: const Locale('en'),
+        overrides: [recentDivesProvider.overrideWith((ref) async => dives)],
+      );
+      expect(
+        find.bySemanticsLabel('Deep Dive #3, Dive 412 at Salt Pier'),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel('Dive 411 at Hilma Hooker'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel('Recent dives, Deep Dive #3, Hilma Hooker'),
+        findsOneWidget,
+      );
+      handle.dispose();
+    });
+
+    testWidgets('a dive with no number or no site reads as its card does', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await pumpPanel(
+        tester,
+        const RecentDivesPanel(),
+        width: 900,
+        locale: const Locale('en'),
+        overrides: [
+          recentDivesProvider.overrideWith(
+            (ref) async => [
+              Dive(
+                id: 'plan',
+                dateTime: DateTime.utc(2026, 11, 9),
+                name: 'Planned wreck',
+                site: const DiveSite(id: 'w', name: 'Wreck'),
+              ),
+              Dive(
+                id: 'd5',
+                diveNumber: 5,
+                dateTime: DateTime.utc(2026, 11, 8),
+                name: 'Night drift',
+              ),
+              Dive(
+                id: 'd4',
+                diveNumber: 4,
+                dateTime: DateTime.utc(2026, 11, 7),
+              ),
+            ],
+          ),
+        ],
+      );
+      expect(find.bySemanticsLabel('Planned wreck'), findsOneWidget);
+      // The name leads, and a missing site is said, not left blank.
+      expect(
+        find.bySemanticsLabel('Night drift, Dive 5 at Unknown Site'),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel('Dive 4 at Unknown Site'), findsOneWidget);
+      handle.dispose();
+    });
   });
 
   testWidgets('a recent dive row reads as Dive N at its site', (tester) async {
@@ -577,15 +812,12 @@ void main() {
       tester,
       const LatestProfilePanel(),
       overrides: [
-        homeLatestProfileProvider.overrideWith(
-          (ref) async => (
-            dive: Dive(
-              id: 'x',
-              dateTime: DateTime.utc(2026, 11, 8, 10),
-              runtime: const Duration(minutes: 41),
-              maxDepth: 18.2,
-            ),
-            points: [(0.0, 0.0), (600.0, 18.2), (2460.0, 0.0)],
+        homeLatestDiveProvider.overrideWith(
+          (ref) async => Dive(
+            id: 'x',
+            dateTime: DateTime.utc(2026, 11, 8, 10),
+            runtime: const Duration(minutes: 41),
+            maxDepth: 18.2,
           ),
         ),
       ],
@@ -612,5 +844,87 @@ void main() {
     );
     expect(find.bySemanticsLabel('Recent dives, Salt Pier'), findsOneWidget);
     handle.dispose();
+  });
+
+  // A named dive goes by its name, as its card does; the site is the
+  // fallback (issue #5470).
+  group('a named dive goes by its name', () {
+    Dive named(String? name) => Dive(
+      id: 'n',
+      dateTime: DateTime.utc(2024, 11, 8, 10),
+      entryTime: DateTime.utc(2024, 11, 8, 10),
+      runtime: const Duration(minutes: 41),
+      maxDepth: 18.2,
+      name: name,
+      site: const DiveSite(id: 'r', name: 'Reef'),
+    );
+
+    testWidgets('in the latest profile', (tester) async {
+      await pumpPanel(
+        tester,
+        const LatestProfilePanel(),
+        locale: const Locale('en'),
+        overrides: [
+          homeLatestDiveProvider.overrideWith(
+            (ref) async => named('Deep Dive #3'),
+          ),
+        ],
+      );
+      expect(find.textContaining('Deep Dive #3'), findsOneWidget);
+      expect(find.textContaining('Reef'), findsNothing);
+    });
+
+    testWidgets('a blank name falls back to the site', (tester) async {
+      await pumpPanel(
+        tester,
+        const LatestProfilePanel(),
+        locale: const Locale('en'),
+        overrides: [
+          homeLatestDiveProvider.overrideWith((ref) async => named('   ')),
+        ],
+      );
+      expect(find.text("18.2m · 41' · Reef"), findsOneWidget);
+    });
+
+    testWidgets('in latest against average', (tester) async {
+      await pumpPanel(
+        tester,
+        const LatestVsAveragePanel(),
+        locale: const Locale('en'),
+        overrides: [
+          recentDivesProvider.overrideWith(
+            (ref) async => [named('Deep Dive #3')],
+          ),
+          homeAveragesProvider.overrideWith(
+            (ref) async => (
+              averages: const HomeAverages(
+                maxDepth: 21,
+                runtimeSeconds: 2820,
+                diveCount: 40,
+              ),
+              sac: null,
+            ),
+          ),
+          homeSacSeriesProvider.overrideWith((ref) async => []),
+        ],
+      );
+      expect(find.text('Deep Dive #3'), findsOneWidget);
+      expect(find.text('Reef'), findsNothing);
+    });
+
+    testWidgets('on this day', (tester) async {
+      await pumpPanel(
+        tester,
+        const OnThisDayPanel(),
+        locale: const Locale('en'),
+        overrides: [
+          onThisDayProvider.overrideWith(
+            (ref) async => [named('Deep Dive #3')],
+          ),
+        ],
+      );
+      expect(find.textContaining('Deep Dive #3'), findsOneWidget);
+      expect(find.textContaining('Reef'), findsNothing);
+    });
   });
 }

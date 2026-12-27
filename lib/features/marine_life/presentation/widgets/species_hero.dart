@@ -2,18 +2,21 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'package:submersion/core/theme/spacing.dart';
 import 'package:submersion/features/marine_life/domain/entities/species.dart';
 import 'package:submersion/features/marine_life/domain/entities/species_crop.dart';
 import 'package:submersion/features/marine_life/presentation/species_display.dart';
+import 'package:submersion/features/marine_life/presentation/widgets/species_group_badge.dart';
 import 'package:submersion/features/marine_life/presentation/widgets/species_picture_view.dart';
 import 'package:submersion/features/media/domain/entities/media_item.dart';
 import 'package:submersion/features/media/presentation/widgets/media_item_view.dart';
 import 'package:submersion/features/species_id/domain/entities/media_identification.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 
-/// The longer side of the rendition the hero asks for: sharp at any hero
-/// size without fetching a full original.
-const kSpeciesHeroTarget = Size(1600, 1600);
+/// The longer side of the rendition the hero asks for, in points: 1600
+/// pixels on a 2x display, sharp at any hero size without fetching a full
+/// original. MediaItemView turns points into the screen's pixels.
+const kSpeciesHeroTarget = Size(800, 800);
 
 /// The part of the image, normalised 0 to 1, the hero shows for [box]: the
 /// box padded by [margin] of its longer side, clamped to the image.
@@ -125,7 +128,12 @@ class _SpeciesHeroState extends State<SpeciesHero> {
                     color: Colors.white,
                   ),
                 ),
-                if (scientific != null && scientific.isNotEmpty)
+                if (species.isGroup)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: Spacing.s4),
+                    child: SpeciesGroupBadge(),
+                  )
+                else if (scientific != null && scientific.isNotEmpty)
                   Text(
                     scientific,
                     maxLines: 1,

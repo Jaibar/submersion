@@ -2,6 +2,8 @@ import 'package:drift/drift.dart';
 
 import 'package:submersion/core/data/repositories/sync_repository.dart';
 import 'package:submersion/core/database/database.dart';
+import 'package:submersion/features/media/data/repositories/media_owner_link_repository.dart';
+import 'package:submersion/features/media/domain/value_objects/media_owners.dart';
 import 'package:submersion/core/services/change_log/change_log_scope.dart';
 import 'package:submersion/core/services/database_service.dart';
 import 'package:submersion/core/services/logger_service.dart';
@@ -11,7 +13,6 @@ import 'package:submersion/features/documents/domain/entities/document.dart';
 import 'package:submersion/features/equipment/data/repositories/equipment_repository_impl.dart';
 import 'package:submersion/features/equipment/data/services/sensor_summary_scheduler.dart';
 import 'package:submersion/features/equipment/domain/constants/equipment_attribute_catalog.dart';
-import 'package:submersion/features/media/data/repositories/media_repository.dart';
 
 /// A child table whose rows carry their own id and name an item in
 /// [column]. [unique] are the other columns of a unique key that includes
@@ -105,6 +106,17 @@ const List<_IdChild> _idChildren = [
     entity: 'equipment',
     unique: [],
   ),
+  // The transmitter a configuration's cylinder names (issue #5323): SET
+  // NULL on delete, so without the move the configuration would lose it. A
+  // configuration names a transmitter once: where it already names the
+  // surviving item, the folded one's cylinder drops its link instead (see
+  // [EquipmentItemFold._moveIdChild]), and keeps the cylinder.
+  (
+    table: 'cylinder_config_items',
+    column: 'transmitter_equipment_id',
+    entity: 'cylinderConfigItems',
+    unique: ['config_id'],
+  ),
 ];
 
 /// A junction keyed by ([left], equipment_id), synced under the record id
@@ -134,7 +146,7 @@ const List<_JunctionChild> _viaChildren = [
 /// Everything the diver kept on the item moves: service records and
 /// schedules, check-ins, location history, ownership events, incidents,
 /// parts, tags, shares, trip packing, attributes, equipment sets, dive plan
-/// gear, documents and media. A link the surviving item already has (the
+/// gear, configuration cylinders' transmitters, documents and media. A link the surviving item already has (the
 /// same tag, share, trip or attribute) is dropped, tombstoned. Fields the
 /// surviving item leaves blank take the folded item's values, and both sets
 /// of notes are kept. What is left (derived findings, device-local markers)
@@ -144,16 +156,13 @@ class EquipmentItemFold {
   EquipmentItemFold({
     SyncRepository? syncRepository,
     EquipmentRepository? equipmentRepository,
-    MediaRepository? mediaRepository,
   }) : _syncRepository = syncRepository ?? SyncRepository(),
-       _equipmentRepository = equipmentRepository,
-       _mediaRepository = mediaRepository;
+       _equipmentRepository = equipmentRepository;
 
   static final _log = LoggerService.forClass(EquipmentItemFold);
 
   final SyncRepository _syncRepository;
   final EquipmentRepository? _equipmentRepository;
-  final MediaRepository? _mediaRepository;
 
   AppDatabase get _db => DatabaseService.instance.database;
 
@@ -196,16 +205,20 @@ class EquipmentItemFold {
         fromId,
       ], intoId);
     });
-    final mediaIds = [
-      for (final r in await (_db.select(
-        _db.media,
-      )..where((t) => t.equipmentId.equals(fromId))).get())
-        r.id,
-    ];
-    await (_mediaRepository ?? MediaRepository()).linkMediaToEquipment(
-      mediaIds,
-      intoId,
-    );
+    // The photos and papers filed under the folded item move to the
+    // survivor; their links to it cascade with its delete (issue #5272).
+    // Moved, not linked twice: a check-in photo belongs to one item for
+    // good, so it takes the survivor only once it is off the folded item.
+    final links = MediaOwnerLinkRepository();
+    final fromRef = MediaOwnerRef(MediaOwnerKind.equipment, fromId);
+    final intoRef = MediaOwnerRef(MediaOwnerKind.equipment, intoId);
+    await _db.transaction(() async {
+      for (final mediaId in await links.mediaIdsOf(fromRef)) {
+        await links.unlink(mediaId, fromRef, notify: false);
+        await links.link(mediaId, intoRef, notify: false);
+      }
+    });
+    SyncEventBus.notifyLocalChange();
     await (_equipmentRepository ?? EquipmentRepository()).deleteEquipment(
       fromId,
     );
@@ -343,6 +356,23 @@ class EquipmentItemFold {
         );
         await _syncRepository.markRecordPending(
           entityType: 'equipment',
+          recordId: id,
+          localUpdatedAt: now,
+        );
+        continue;
+      }
+      // A configuration cylinder is the diver's, not a link: one whose
+      // configuration already names the survivor keeps the cylinder and
+      // drops the transmitter, staged, so it is never named twice.
+      if (child.table == 'cylinder_config_items' &&
+          await _survivorHas(child, row, intoId)) {
+        await _db.customStatement(
+          'UPDATE cylinder_config_items SET transmitter_equipment_id = NULL, '
+          'updated_at = ? WHERE id = ?',
+          [now, id],
+        );
+        await _syncRepository.markRecordPending(
+          entityType: child.entity,
           recordId: id,
           localUpdatedAt: now,
         );

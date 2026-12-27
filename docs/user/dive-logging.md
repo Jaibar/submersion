@@ -222,6 +222,27 @@ shared with you is listed with its owner's name.
 When a dive computer downloads pressures from an air-integrated transmitter you
 have registered, the cylinder is matched to that cylinder automatically.
 
+**A transmitter that moves between cylinders.** If you move transmitters
+between setups (a twin set one day, sidemount cylinders the next, the diluent
+and O2 of a rebreather after that), name the transmitter on each cylinder of a
+saved cylinder configuration instead: open the configuration and pick it in the
+cylinder's **Transmitter** field. A download then looks at which transmitters
+the dive reported and whether it was an open-circuit or a rebreather dive, and
+when exactly one configuration has those transmitters and fits the dive, each
+of those cylinders takes its role, label and size from it. A configuration with
+a diluent or O2 cylinder, or one that belongs to a rebreather, fits rebreather
+dives; any other fits open-circuit dives. Leave the size empty on a
+configuration of rented cylinders: the cylinder then keeps the size the
+computer reported, or your default preset's.
+
+When no configuration fits, or more than one does (a single and a twin set on
+the same transmitter, say), nothing is guessed: open the dive's cylinders and
+use **Apply configuration**. Each configuration cylinder that names a
+transmitter goes onto the cylinder that transmitter reported, and any role it
+changes is shown to you before it is applied. A transmitter on a configuration
+no longer offers **Apply to existing dives**, since it has no one setup to
+write onto every dive.
+
 The cylinder's gas name is derived from the mix you enter: 20 to 22% oxygen reads as
 **Air**, anything above that as **EAN** (enriched-air nitrox, e.g. `EAN32`), any helium
 content as **Tx** (trimix, e.g. `Tx 18/45`), and pure oxygen as **O2**. Below the
@@ -343,6 +364,31 @@ Record surface weather, either by hand or automatically:
 > plus an internet connection. If weather is already filled in, Submersion asks
 > before replacing it with the fetched values.
 
+#### Weather when you assign a site later
+
+Dives downloaded from a dive computer usually arrive without a site. When you
+later give such a dive a site with coordinates and save it, Submersion fetches
+the weather for that place and time in the background and fills the weather
+fields that are still empty. Values you entered yourself are never overwritten.
+The same happens when you move a dive from a site without coordinates to one
+with coordinates.
+
+When you move a dive that already has weather from one site with coordinates to
+another, saving first asks **Weather for the new site?**:
+
+- **Replace** fetches the weather at the new site and writes it over the stored
+  wind, cloud cover, precipitation, humidity and weather code; a value the
+  archive has none for is cleared rather than left from the old site. **Air
+  Temp** and **Surface Pressure** are kept, as they often come from your dive
+  computer. If the archive has no weather for that hour yet, nothing changes
+  and you are told so.
+- **Keep** leaves the weather as it is and only fills fields that are empty.
+
+If you changed weather fields in the same edit, Submersion does not ask and only
+fills the empty fields. Planned dives are never fetched for. To fill the weather
+of many dives at once, use **Fetch Conditions for All Dives** in the dive list
+menu.
+
 ### Dive conditions
 
 | Field | Options |
@@ -453,7 +499,9 @@ dive mode on the **Cylinders** card reveals a settings panel.
 On a CCR dive the **Cylinders** card shows **Loop use** for gas that left a
 cylinder while you were on the loop: plain litres per minute of loop time, with
 no depth correction, since oxygen and diluent use do not scale with depth the
-way open-circuit breathing does. Gas used after a recorded bailout shows as
+way open-circuit breathing does. A cylinder logged without a size shows the
+pressure it lost per minute of loop time (bar/min or psi/min) in place of
+litres per minute, since litres need the size. Gas used after a recorded bailout shows as
 SAC and RMV over the bailout instead, and a transmitter lets one cylinder show
 both. A cylinder not marked **Diluent** or **O₂ Supply** needs to lose more than
 20 bar on the loop to count, because an untouched bailout can lose nearly that
@@ -561,6 +609,19 @@ plain words reads numbers the same way: "deeper than 27.1 ft" leaves out a dive
 listed at 27.1 ft, and "at least 27.1 ft" includes it.
 To find dives missing something, write `trip:none` or `trip is blank`, and `trip is set` for the
 opposite. In the rule builder, choose a field such as Trip, then **Trip is not set** at the top of the list.
+`timeOfDay = night` finds dives by sunrise and sunset at their site, the way
+**Insights > Time Patterns** sorts them into Dawn, Morning, Afternoon, Dusk and
+Night. A rule with the condition **Time of day is one of Dusk, Night** and an
+action that adds the **Night** dive type marks those dives after every import,
+or across your whole log when you run the rule.
+`altitude >= 800m` finds dives by height above sea level: the dive's own
+altitude, or its site's when the dive has none. Numbers are read in your
+altitude unit, which can differ from your depth unit, and **Refine >
+Conditions** has an **Altitude Range** under the depth range. A rule with the
+condition **Altitude at least 800 m** and an action that adds a **Mountain
+lake** dive type marks every dive at a mountain lake, wherever the altitude
+was recorded. Asked in plain words, "dives above 800 m" finds the same dives,
+and "sites below sea level" finds sites by their own altitude.
 You can also ask a question in plain words. The search can run **Within filters**
 or across **All dives**, **Refine** adds conditions to it, and your recent and
 saved searches are offered when you open it again. While you type, **Jump to dive**

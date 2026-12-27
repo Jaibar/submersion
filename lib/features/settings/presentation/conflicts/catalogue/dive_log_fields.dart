@@ -160,6 +160,11 @@ final Map<String, ConflictField> diveLogFields = {
     FieldKind.dateTime,
   ),
   // Insights observation dismissals (#2381): the facts a dismissal matches.
+  'exposureProtection': ConflictField(
+    (l) => l.diveLog_detail_label_exposureProtection,
+    FieldKind.enumValue,
+    enumLabel: exposureProtectionLabeler,
+  ),
   'fingerprint': ConflictField(
     (l) => l.settings_conflict_field_fingerprint,
     FieldKind.opaque,
@@ -274,6 +279,10 @@ final Map<String, ConflictField> diveLogFields = {
     (l) => l.settings_conflict_field_fieldValue,
     FieldKind.shortText,
   ),
+  'fillCardFills': ConflictField(
+    (l) => l.settings_conflict_field_fillCardFills,
+    FieldKind.number,
+  ),
   'fileName': ConflictField(
     (l) => l.settings_conflict_field_fileName,
     FieldKind.shortText,
@@ -288,6 +297,10 @@ final Map<String, ConflictField> diveLogFields = {
   ),
   'handSetFields': ConflictField(
     (l) => l.settings_conflict_field_handSetFields,
+    FieldKind.opaque,
+  ),
+  'removedCylinders': ConflictField(
+    (l) => l.settings_conflict_field_removedCylinders,
     FieldKind.opaque,
   ),
   'mediaTimeOffsetSeconds': ConflictField(
@@ -348,6 +361,10 @@ final Map<String, ConflictField> diveLogFields = {
   ),
   'isFavorite': ConflictField(
     (l) => DiveField.isFavorite.localizedDisplayName(l),
+    FieldKind.boolean,
+  ),
+  'isGroup': ConflictField(
+    (l) => l.settings_conflict_field_isGroup,
     FieldKind.boolean,
   ),
   'isPlanned': ConflictField(
@@ -496,6 +513,11 @@ final Map<String, ConflictField> diveLogFields = {
   'phone': ConflictField(
     (l) => l.settings_conflict_field_phone,
     FieldKind.shortText,
+  ),
+  'weatherConditions': ConflictField(
+    (l) => l.diveLog_detail_label_weatherConditions,
+    FieldKind.enumValue,
+    enumLabel: weatherConditionsLabeler,
   ),
   'precipitation': ConflictField(
     (l) => DiveField.precipitation.localizedDisplayName(l),
@@ -669,6 +691,15 @@ final Map<String, ConflictField> diveLogFields = {
     (l) => DiveField.swellHeight.localizedDisplayName(l),
     FieldKind.depth,
   ),
+  // The two ends of a swell band pick (v425, issue #5197).
+  'swellMaxMeters': ConflictField(
+    (l) => DiveField.swellHeight.localizedDisplayName(l),
+    FieldKind.swellEdge,
+  ),
+  'swellMinMeters': ConflictField(
+    (l) => DiveField.swellHeight.localizedDisplayName(l),
+    FieldKind.swellEdge,
+  ),
   'tankMaterial': ConflictField(
     (l) => l.settings_conflict_field_tankMaterial,
     FieldKind.enumValue,
@@ -701,6 +732,11 @@ final Map<String, ConflictField> diveLogFields = {
     (l) => l.transmitters_section_setUp,
     FieldKind.boolean,
   ),
+  // transmitters.on_rental_cylinders (v533, issue #5838).
+  'onRentalCylinders': ConflictField(
+    (l) => l.transmitters_field_onRentalCylinders,
+    FieldKind.boolean,
+  ),
   'transmitterSerial': ConflictField(
     (l) => l.settings_conflict_field_transmitterSerial,
     FieldKind.shortText,
@@ -720,15 +756,15 @@ final Map<String, ConflictField> diveLogFields = {
   ),
   'visibilityMaxMeters': ConflictField(
     (l) => DiveField.visibility.localizedDisplayName(l),
-    FieldKind.distance,
+    FieldKind.visibility,
   ),
   'visibilityMinMeters': ConflictField(
     (l) => DiveField.visibility.localizedDisplayName(l),
-    FieldKind.distance,
+    FieldKind.visibility,
   ),
   'visibilityMeters': ConflictField(
     (l) => DiveField.visibility.localizedDisplayName(l),
-    FieldKind.distance,
+    FieldKind.visibility,
   ),
   'volume': ConflictField(
     (l) => l.settings_conflict_field_volume,
@@ -773,6 +809,11 @@ final Map<String, ConflictField> diveLogFields = {
     (l) => l.settings_conflict_field_weightingFeedback,
     FieldKind.enumValue,
     enumLabel: weightingFeedbackLabeler,
+  ),
+  // A dive's own cost (issue #5286); `cost` itself is shared.
+  'costCurrency': ConflictField(
+    (l) => l.settings_conflict_field_costCurrency,
+    FieldKind.shortText,
   ),
   'weightingFeedbackKg': ConflictField(
     (l) => l.settings_conflict_field_weightingFeedbackKg,

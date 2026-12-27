@@ -8,9 +8,13 @@ import 'package:submersion/shared/widgets/record_editing/edit_session.dart';
 /// What the media viewer's Unlink unlinks from (issue #5126): what the
 /// Unlink of the screen it was opened from does, so the two never disagree.
 enum ViewerUnlinkScope {
-  /// The photo's dive: a dive's media, and the trip, species, buddy and site
+  /// The photo's dive: a dive's media, and the species, buddy and site
   /// dive-photo viewers. A row a site or gear item still uses is kept.
   dive,
+
+  /// The trip viewer's (issue #1746): a dive photo's dive, or a photo on
+  /// the trip itself its trip. A row another link still uses is kept.
+  trip,
 
   /// The site the photo is attached to. A row a dive still uses is kept.
   site,
@@ -18,6 +22,10 @@ enum ViewerUnlinkScope {
   /// The gear item the photo is filed under. A row a dive or site still
   /// uses is kept.
   gear,
+
+  /// The dive center the photo is one of (issue #1744). A row a dive, site
+  /// or gear item still uses is kept.
+  diveCenter,
 
   /// Every link: the library and the map.
   library,
@@ -30,22 +38,65 @@ bool viewerOffersUnlink(ViewerUnlinkScope? scope, MediaItem item) =>
     switch (scope) {
       null => false,
       ViewerUnlinkScope.dive => item.diveId != null,
+      ViewerUnlinkScope.trip => item.diveId != null || item.tripId != null,
       ViewerUnlinkScope.site => item.siteId != null,
       ViewerUnlinkScope.gear => item.equipmentId != null,
+      ViewerUnlinkScope.diveCenter => item.diveCenterId != null,
       ViewerUnlinkScope.library => true,
     };
 
-/// The writers whose unlink is [scope]'s: the same ones each record's own
-/// Media card holds its unlinks with.
+/// The scope that names [item]'s Unlink, in its label and its held strip:
+/// [scope], but a dive photo in the trip viewer leaves its dive, so it is
+/// named as the dive scope's is (issue #1746).
+ViewerUnlinkScope viewerUnlinkLabelScope(
+  ViewerUnlinkScope scope,
+  MediaItem item,
+) => scope == ViewerUnlinkScope.trip && item.diveId != null
+    ? ViewerUnlinkScope.dive
+    : scope;
+
+/// The record [scope]'s Unlink removes [item] from (issue #5272: a photo
+/// can be on several): [contextOwnerId], the record the viewer was opened
+/// from, when the opener knows it, else the photo's first link of the
+/// scope's kind. Null for the library, which removes every link.
+String? viewerUnlinkOwnerId(
+  ViewerUnlinkScope scope,
+  MediaItem item, {
+  String? contextOwnerId,
+}) =>
+    contextOwnerId ??
+    switch (scope) {
+      ViewerUnlinkScope.dive => item.diveId,
+      ViewerUnlinkScope.trip => item.tripId,
+      ViewerUnlinkScope.site => item.siteId,
+      ViewerUnlinkScope.gear => item.equipmentId,
+      ViewerUnlinkScope.diveCenter => item.diveCenterId,
+      ViewerUnlinkScope.library => null,
+    };
+
+/// The writers whose unlink is [scope]'s, from the record [ownerId]: the
+/// same ones each record's own Media card holds its unlinks with.
 SittingMediaWriters viewerUnlinkWriters(
   ViewerUnlinkScope scope,
-  ProviderRead read,
-) => switch (scope) {
-  ViewerUnlinkScope.dive => SittingMediaWriters.forDive(read),
-  ViewerUnlinkScope.site => SittingMediaWriters.forSite(read),
-  ViewerUnlinkScope.gear => SittingMediaWriters.forEquipment(read),
-  ViewerUnlinkScope.library => SittingMediaWriters.forLibrary(read),
-};
+  ProviderRead read, {
+  required String? ownerId,
+}) {
+  final id = ownerId ?? '';
+  return switch (scope) {
+    ViewerUnlinkScope.dive => SittingMediaWriters.forDive(read, diveId: id),
+    ViewerUnlinkScope.trip => SittingMediaWriters.forTrip(read, tripId: id),
+    ViewerUnlinkScope.site => SittingMediaWriters.forSite(read, siteId: id),
+    ViewerUnlinkScope.gear => SittingMediaWriters.forEquipment(
+      read,
+      equipmentId: id,
+    ),
+    ViewerUnlinkScope.diveCenter => SittingMediaWriters.forDiveCenter(
+      read,
+      centerId: id,
+    ),
+    ViewerUnlinkScope.library => SittingMediaWriters.forLibrary(read),
+  };
+}
 
 /// The held change of the viewer's Unlink.
 const photoUnlinkKey = 'photo:unlink';

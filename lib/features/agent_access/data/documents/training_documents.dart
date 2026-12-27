@@ -1,5 +1,6 @@
 import 'package:submersion/features/agent_access/data/documents/document_dates.dart';
 import 'package:submersion/features/buddies/domain/entities/buddy.dart';
+import 'package:submersion/features/buddies/domain/entities/buddy_group.dart';
 import 'package:submersion/features/certification_agencies/domain/entities/custom_certification_agency.dart';
 import 'package:submersion/features/certification_agencies/domain/entities/custom_certification_level.dart';
 import 'package:submersion/features/certifications/domain/entities/certification.dart';
@@ -7,8 +8,10 @@ import 'package:submersion/features/certifications/domain/entities/currency_even
 import 'package:submersion/features/certifications/domain/entities/currency_pref.dart';
 import 'package:submersion/features/certifications/domain/entities/currency_rule.dart';
 import 'package:submersion/features/courses/domain/entities/course.dart';
+import 'package:submersion/features/courses/domain/entities/course_instructor.dart';
 import 'package:submersion/features/courses/domain/entities/course_requirement.dart';
 import 'package:submersion/features/marine_life/domain/entities/species.dart';
+import 'package:submersion/features/marine_life/domain/entities/species_cover.dart';
 
 /// The agent-facing document for a buddy. Contact details stay in; the photo
 /// bytes never do.
@@ -17,6 +20,7 @@ Map<String, Object?> buddyDocument(Buddy b) => {
   'diver_id': b.diverId,
   'linked_diver_id': b.linkedDiverId,
   'name': b.name,
+  'name_suffix': b.nameSuffix,
   'email': b.email,
   'phone': b.phone,
   'country': b.country,
@@ -36,6 +40,17 @@ Map<String, Object?> buddyDocument(Buddy b) => {
   'card_received_at': instant(b.cardReceivedAt),
 };
 
+/// The agent-facing document for a buddy group (issue #5814): a shop's
+/// people when it links a dive centre, or any other circle of buddies.
+Map<String, Object?> buddyGroupDocument(BuddyGroup g) => {
+  'id': g.id,
+  'diver_id': g.diverId,
+  'name': g.name,
+  'dive_center_id': g.diveCenterId,
+  'notes': g.notes,
+  'member_ids': g.memberIds,
+};
+
 /// A certification without its card images, which are bytes.
 Map<String, Object?> certificationDocument(Certification c) => {
   'id': c.id,
@@ -48,6 +63,9 @@ Map<String, Object?> certificationDocument(Certification c) => {
     for (final credential in c.additionalCredentials) credential.toJson(),
   ],
   'card_number': c.cardNumber,
+  'credential_card_numbers': {
+    for (final extra in c.additionalCardNumbers) extra.agency: extra.number,
+  },
   'issue_date': calendarDate(c.issueDate),
   'expiry_date': calendarDate(c.expiryDate),
   'instructor_name': c.instructorName,
@@ -56,6 +74,7 @@ Map<String, Object?> certificationDocument(Certification c) => {
   'course_id': c.courseId,
   'card_id': c.cardId,
   'notes': c.notes,
+  'is_archived': c.isArchived,
 };
 
 Map<String, Object?> currencyRuleDocument(CurrencyRule r) => {
@@ -129,12 +148,28 @@ Map<String, Object?> courseDocument(Course c) => {
   'agency': c.agency,
   'start_date': calendarDate(c.startDate),
   'completion_date': calendarDate(c.completionDate),
+  // The single-instructor copy of the first Instructor (issue #5728).
   'instructor_id': c.instructorId,
   'instructor_name': c.instructorName,
   'instructor_number': c.instructorNumber,
+  // Everyone who taught it, in order (issue #5728).
+  'instructors': [for (final e in c.instructors) courseInstructorDocument(e)],
   'certification_id': c.certificationId,
   'location': c.location,
+  'cost': c.cost,
+  'cost_currency': c.costCurrency,
   'notes': c.notes,
+};
+
+/// One person who taught a course (issue #5728).
+Map<String, Object?> courseInstructorDocument(CourseInstructor e) => {
+  'id': e.id,
+  'course_id': e.courseId,
+  'buddy_id': e.buddyId,
+  'name': e.name,
+  'number': e.number,
+  'role': e.role.name,
+  'sort_order': e.sortOrder,
 };
 
 Map<String, Object?> courseRequirementDocument(CourseRequirement r) => {
@@ -155,8 +190,17 @@ Map<String, Object?> speciesDocument(Species s) => {
   'common_name': s.commonName,
   'scientific_name': s.scientificName,
   'category': s.category.name,
+  'is_group': s.isGroup,
   'taxonomy_class': s.taxonomyClass,
   'description': s.description,
   'photo_path': s.photoPath,
   'is_built_in': s.isBuiltIn,
+};
+
+Map<String, Object?> speciesCoverDocument(SpeciesCoverRecord c) => {
+  'id': c.id,
+  'species_id': c.speciesId,
+  'species_name': c.speciesName,
+  'media_id': c.mediaId,
+  'identification_id': c.identificationId,
 };

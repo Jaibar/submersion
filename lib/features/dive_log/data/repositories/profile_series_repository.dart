@@ -405,6 +405,43 @@ class ProfileSeriesRepository {
     return [for (final e in indexed) samples[e.$2]];
   }
 
+  /// Latest selection of a recording being replaced within a source.
+  Future<int?> latestActivation(String diveId, Set<String> ids) async {
+    if (ids.isEmpty) return null;
+    final table = _db.diveProfileSeries;
+    final rows =
+        await (_db.selectOnly(table)
+              ..addColumns([table.id, table.activatedAt])
+              ..where(table.diveId.equals(diveId)))
+            .get();
+    return rows
+        .where((r) => ids.contains(r.read(table.id)))
+        .map((r) => r.read(table.activatedAt))
+        .nonNulls
+        .maxOrNull;
+  }
+
+  /// Compare decoded samples so an older codec or backfilled hash can still
+  /// match an existing history revision.
+  Future<bool> anySeriesMatches(
+    Set<String> ids,
+    List<ProfileSample> samples,
+  ) async {
+    if (ids.isEmpty) return false;
+    final normalized = dedupeExactSamples(_sortedByTimestamp(samples));
+    for (final id in ids) {
+      final existing = await getSeriesById(id);
+      if (existing != null &&
+          const ListEquality<ProfileSample>().equals(
+            existing.samples,
+            normalized,
+          )) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Every series of [diveId], decoded, oldest start first and then by id
   /// so the order is stable. [primaryOnly] keeps only `is_primary` rows.
   Future<List<ProfileSeries>> getSeriesForDive(
@@ -524,6 +561,16 @@ class ProfileSeriesRepository {
     value: false,
     now: now,
   );
+
+  /// Demotes the selected live rows, retaining their samples and lineage.
+  Future<int> demoteSeries(Set<String> ids) async {
+    if (ids.isEmpty) return 0;
+    return _setPrimary(
+      (table) => table.id.isIn(ids) & table.isPrimary.equals(true),
+      value: false,
+      now: null,
+    );
+  }
 
   /// Sets `is_primary` on the series [sourceId] or [computerId] own.
   ///
@@ -734,6 +781,22 @@ class ProfileSeriesRepository {
   /// only makes a dive's depths come from the samples it shows.
   Future<Set<String>> liveEditIds(String diveId) async =>
       liveEditIdsOf(await getIdentitiesForDive(diveId));
+
+  /// [liveEditIds] for each of [diveIds] that has a live edit, read in
+  /// chunks without the blobs: a backup asks it of every dive it writes.
+  Future<Map<String, Set<String>>> liveEditIdsForDives(
+    List<String> diveIds,
+  ) async {
+    final out = <String, Set<String>>{};
+    for (final chunk in seriesIdChunks(diveIds.toSet().toList())) {
+      for (final MapEntry(key: diveId, value: series)
+          in (await _identitiesByDive(chunk)).entries) {
+        final editIds = liveEditIdsOf(series);
+        if (editIds.isNotEmpty) out[diveId] = editIds;
+      }
+    }
+    return out;
+  }
 
   /// [liveEditIds] over [series] already read by [getIdentitiesForDive], for
   /// a caller that needs the identities as well (a re-parse, issue #4367).

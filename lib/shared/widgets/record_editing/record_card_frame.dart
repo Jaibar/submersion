@@ -71,6 +71,7 @@ class _RecordCardFrameState<T> extends State<RecordCardFrame<T>>
         isChanged: session.changedCardIds.contains(card.id),
         onOpen: () => controller.openCard(card.id),
         onDone: () => controller.closeCard(card.id),
+        autofocus: isOpen && controller.focusCardId == card.id,
       ),
       child: isOpen
           ? _OpenCard<T>(card: card, session: session, topGap: widget.topGap)
@@ -99,6 +100,9 @@ class _OpenCard<T> extends StatelessWidget {
         ? themed.borderRadius
         : BorderRadius.circular(Radii.r12);
     final open = Card(
+      // Beneath the editor, so what an editor draws past the card's edge
+      // (the dive profile chart's bubble) is not cut by it (issue #5263).
+      borderOnForeground: false,
       shape: RoundedRectangleBorder(
         borderRadius: radius,
         side: BorderSide(color: theme.colorScheme.primary, width: 2),

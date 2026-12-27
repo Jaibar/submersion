@@ -41,13 +41,69 @@ mixin _TripDetailPageEditing
   VoidCallback? get onOpenedSittingEnded => widget.onSittingEnded;
 
   @override
+  void initState() {
+    super.initState();
+    // A locked page is in the slot from the start, so a drop on it is
+    // refused rather than held in an unlocked page of the trip beneath.
+    _tellDropSlot();
+  }
+
+  @override
+  void didUpdateWidget(TripDetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The list's pane can hand this page another trip.
+    _tellDropSlot();
+  }
+
+  @override
   void onEditChanged() {
+    _tellDropSlot();
     noteOpenedSittingEnded();
     super.onEditChanged();
     final request = maybeEditController?.revealRequest;
     if (request == null) return;
     final id = TripCardId.values.asNameMap()[request.cardId];
     if (id != null) showStoryPageOf(id);
+  }
+
+  @override
+  void disposeEditing() {
+    _tellDropSlot(gone: true);
+    super.disposeEditing();
+  }
+
+  /// Where a photo drop finds this page (issue #1746), read once so the
+  /// page's entry can still be taken away once the page has gone.
+  late final StateController<List<OpenTripSitting>> _dropSlot = ref.read(
+    openTripSittingsProvider.notifier,
+  );
+
+  /// What this page last told [_dropSlot]: its trip and its sitting.
+  (String, EditSession<Trip>?)? _told;
+
+  /// Tells a photo drop which trip this page shows and its open sitting, or
+  /// that the page has gone, as a gear item page does. Set after the
+  /// frame's work, since a lock can come while the page is being built.
+  void _tellDropSlot({bool gone = false}) {
+    final session = gone ? null : maybeEditController?.session;
+    final id = session?.stored.id ?? hostRecordId;
+    final told = gone ? null : (id, session);
+    if (told == _told) return;
+    _told = told;
+    final slot = _dropSlot;
+    final entry = gone
+        ? null
+        : OpenTripSitting(
+            page: this,
+            tripId: id,
+            session: session,
+            showPhotos: () => showTab(TripCardId.photos.tab!.index),
+          );
+    Future.microtask(() {
+      // The app (its provider scope) may have gone with the page.
+      if (!slot.mounted) return;
+      slot.state = withTripPage(slot.state, page: this, entry: entry);
+    });
   }
 
   @override
@@ -84,13 +140,22 @@ mixin _TripDetailPageEditing
   /// Whether the strip offers [id]: an empty card, or the Plan from the
   /// trip's first day, when the story has no place of its own for it. The
   /// Overview is laid out from the trip as stored while unlocked; a new
-  /// trip's always has the Plan row.
+  /// trip's always has the Plan row. The Courses are asked of the sitting,
+  /// which holds them.
   bool _offered(TripCardId id, Trip working) {
     if (id == TripCardId.plan) {
       // A new trip's Overview always draws its Plan row (plan 11).
       if (isCreating) return false;
       final stored = maybeEditController?.session?.stored ?? working;
-      return !stored.startsAfter(clock.now());
+      // A trip not dated yet shows the prepare Overview, which draws the
+      // Plan row (issue #5287).
+      return stored.hasDates && !stored.startsAfter(clock.now());
+    }
+    if (id == TripCardId.courses) {
+      // A new trip has its courses added once it exists.
+      final session = maybeEditController?.session;
+      if (isCreating || session == null) return false;
+      return tripCoursesInSitting(ref.read, session)?.isEmpty ?? false;
     }
     return tripEditCards[id]!.isEmpty(working);
   }

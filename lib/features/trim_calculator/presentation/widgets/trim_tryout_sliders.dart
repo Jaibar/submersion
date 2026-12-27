@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'package:submersion/core/theme/spacing.dart';
@@ -6,6 +8,7 @@ import 'package:submersion/features/trim_calculator/presentation/widgets/trim_st
 import 'package:submersion/features/trim_calculator/presentation/widgets/trim_tryout_controller.dart';
 import 'package:submersion/l10n/arb/app_localizations.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
+import 'package:submersion/shared/haptics/app_haptics.dart';
 
 /// One sample of the dive the time slider can stop at.
 class TrimMoment {
@@ -17,9 +20,12 @@ class TrimMoment {
 
 /// Which of the try-out's sliders a [TrimTryoutSliders] shows.
 enum TrimSliderGroup {
-  /// Arms, knees and the cylinder's height: under the side view, whose pitch
-  /// they change, so the diver moves in sight.
-  side,
+  /// Arms and knees: under the side view, whose pitch they change, so the
+  /// diver moves in sight.
+  pose,
+
+  /// A back cylinder's height on its band: under the rear view.
+  tank,
 
   /// Time through the dive: under both views, as it moves pitch and roll.
   time,
@@ -47,9 +53,6 @@ class TrimTryoutSliders extends StatelessWidget {
   static const kneesKey = ValueKey('trim-knees');
   static const timeKey = ValueKey('trim-time');
   static const tankKey = ValueKey('trim-tank-height');
-
-  /// From this width the side group's sliders share one row.
-  static const double oneRowWidth = 480;
 
   @override
   Widget build(BuildContext context) {
@@ -89,6 +92,7 @@ class TrimTryoutSliders extends StatelessWidget {
           data: SliderTheme.of(context).copyWith(
             trackHeight: _trackHeight,
             padding: EdgeInsets.zero,
+            trackShape: const _ThumbInsetTrackShape(),
             thumbShape: const RoundSliderThumbShape(
               enabledThumbRadius: _thumbRadius,
             ),
@@ -105,12 +109,34 @@ class TrimTryoutSliders extends StatelessWidget {
               max: max,
               divisions: divisions,
               semanticFormatterCallback: (_) => value,
-              onChanged: onChanged,
+              onChanged: AppHaptics.of(context).slider(
+                onChanged,
+                min: min,
+                max: max,
+                stepped: divisions != null,
+              ),
             ),
           ),
         ),
       ],
     );
+
+    if (group == TrimSliderGroup.tank) {
+      // Instructors move a back-mounted cylinder on its band before they
+      // move lead (spec section 14 C).
+      if (!c.hasBackTank) return const SizedBox.shrink();
+      return cell(
+        key: tankKey,
+        label: l10n.trim_tryout_tankHeight,
+        value: _tank(l10n, c.tankShiftM),
+        current: c.tankShiftM,
+        min: -kTrimTankShiftMaxM,
+        max: kTrimTankShiftMaxM,
+        // One centimetre a step.
+        divisions: (kTrimTankShiftMaxM * 200).round(),
+        onChanged: c.setTankShift,
+      );
+    }
 
     if (group == TrimSliderGroup.time) {
       if (moments.length < 2) return const SizedBox.shrink();
@@ -123,10 +149,14 @@ class TrimTryoutSliders extends StatelessWidget {
       return cell(
         key: timeKey,
         label: l10n.trim_tryout_time,
-        value: l10n.trim_tryout_timeLabel(
-          _clock(moments[timeIndex].timestamp),
-          units.formatDepth(moments[timeIndex].depthM),
-        ),
+        // The moment the calculator opens on is the safety-stop check.
+        value: [
+          l10n.trim_tryout_timeLabel(
+            _clock(moments[timeIndex].timestamp),
+            units.formatDepth(moments[timeIndex].depthM),
+          ),
+          if (c.timestamp == c.openingTimestamp) l10n.trim_stage_atStop,
+        ].join(' \u00B7 '),
         current: timeIndex.toDouble(),
         max: (moments.length - 1).toDouble(),
         // No divisions: a long dive has thousands of samples, one tick
@@ -157,25 +187,11 @@ class TrimTryoutSliders extends StatelessWidget {
         max: 90,
         onChanged: (v) => c.setPose(c.pose.copyWith(kneeBendDeg: v)),
       ),
-      // Instructors move a back-mounted cylinder on its band before they
-      // move lead (spec section 14 C).
-      if (c.hasBackTank)
-        cell(
-          key: tankKey,
-          label: l10n.trim_tryout_tankHeight,
-          value: _tank(l10n, c.tankShiftM),
-          current: c.tankShiftM,
-          min: -kTrimTankShiftMaxM,
-          max: kTrimTankShiftMaxM,
-          // One centimetre a step.
-          divisions: (kTrimTankShiftMaxM * 200).round(),
-          onChanged: c.setTankShift,
-        ),
     ];
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final perRow = width >= oneRowWidth ? 3 : 2;
+        const perRow = 2;
         final cellWidth = (width - (perRow - 1) * Spacing.s16) / perRow;
         // Aligned at the foot, so the sliders in a row stay level when one
         // value takes a second line.
@@ -234,5 +250,46 @@ class TrimTryoutSliders extends StatelessWidget {
     final m = seconds ~/ 60;
     final s = (seconds % 60).toString().padLeft(2, '0');
     return '$m:$s';
+  }
+}
+
+/// The default rounded track, its ends drawn in by the thumb's radius.
+///
+/// With [SliderThemeData.padding] set, the track runs the slider's full
+/// width, so a thumb at either end is centred on the slider's edge and half
+/// of it lies outside, where no press reaches it. Knees opens at its 90
+/// degree end, so the right half of its thumb could not be grabbed (issue
+/// #5329). Drawn in, every thumb stays inside its slider.
+class _ThumbInsetTrackShape extends RoundedRectSliderTrackShape {
+  const _ThumbInsetTrackShape();
+
+  @override
+  Rect getPreferredRect({
+    required RenderBox parentBox,
+    Offset offset = Offset.zero,
+    required SliderThemeData sliderTheme,
+    bool isEnabled = false,
+    bool isDiscrete = false,
+  }) {
+    final rect = super.getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+      isEnabled: isEnabled,
+      isDiscrete: isDiscrete,
+    );
+    final inset =
+        sliderTheme.thumbShape!.getPreferredSize(isEnabled, isDiscrete).width /
+        2;
+    final left = rect.left + inset;
+    final right = rect.right - inset;
+    // A slider narrower than one thumb keeps its ends in order, as the
+    // base shape does.
+    return Rect.fromLTRB(
+      math.min(left, right),
+      rect.top,
+      math.max(left, right),
+      rect.bottom,
+    );
   }
 }

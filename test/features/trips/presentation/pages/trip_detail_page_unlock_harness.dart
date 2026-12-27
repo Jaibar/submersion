@@ -14,6 +14,8 @@ import 'package:submersion/features/checklists/domain/entities/trip_checklist.da
 import 'package:submersion/features/checklists/domain/entities/trip_checklist_item.dart';
 import 'package:submersion/features/checklists/domain/entities/trip_checklist_section.dart';
 import 'package:submersion/features/checklists/presentation/providers/checklist_providers.dart';
+import 'package:submersion/features/courses/domain/entities/course.dart';
+import 'package:submersion/features/courses/presentation/providers/course_providers.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
 import 'package:submersion/features/divers/data/repositories/diver_repository.dart';
 import 'package:submersion/features/divers/domain/entities/diver.dart';
@@ -46,6 +48,7 @@ import 'package:submersion/features/trips/presentation/pages/trip_detail_page.da
 import 'package:submersion/features/trips/presentation/providers/liveaboard_providers.dart';
 import 'package:submersion/features/trips/presentation/providers/scrubber_margin_providers.dart';
 import 'package:submersion/features/trips/presentation/providers/side_trip_providers.dart';
+import 'package:submersion/features/trips/presentation/providers/trip_course_providers.dart';
 import 'package:submersion/features/trips/presentation/providers/trip_cylinder_providers.dart';
 import 'package:submersion/features/trips/presentation/providers/trip_day_weather_providers.dart';
 import 'package:submersion/features/trips/presentation/providers/trip_equipment_providers.dart';
@@ -56,6 +59,7 @@ import 'package:submersion/features/trips/presentation/providers/trip_story_prov
 import '../../../../helpers/mock_providers.dart';
 import '../../../../helpers/shared_items_fixture.dart';
 import '../../../../helpers/test_app.dart';
+import 'trip_courses_fakes.dart';
 
 /// The trip the page shows, as stored: a shore trip in 2030, still to come,
 /// so the Overview is the prepare page, with notes.
@@ -255,6 +259,18 @@ class FakeTripDives implements TripRepository {
   /// The trips stored, by id, for what reads one.
   final byId = <String, Trip>{};
 
+  /// Every diver's dives on the trip, for a read with no diver scope.
+  List<String> allDiveIds = const [];
+
+  @override
+  Future<List<String>> getDiveIdsForTrip(
+    String tripId, {
+    String? diverId,
+  }) async {
+    if (diverId != null) throw StateError('read scoped to $diverId');
+    return allDiveIds;
+  }
+
   @override
   Future<Trip?> getTripById(String id) async => byId[id];
 
@@ -341,7 +357,7 @@ class FakeTripChecklistItems implements TripChecklistRepository {
   final List<String> writes;
 
   /// The trip start each Save as template was given.
-  final templateStarts = <DateTime>[];
+  final templateStarts = <DateTime?>[];
 
   @override
   Future<List<TripChecklistItem>> getAllItemsForTrip(
@@ -387,7 +403,7 @@ class FakeTripChecklistItems implements TripChecklistRepository {
   @override
   Future<ChecklistTemplate> saveAsTemplate({
     required String checklistId,
-    required DateTime tripStartDate,
+    required DateTime? tripStartDate,
     required String name,
     String? diverId,
     ChecklistRows? rows,
@@ -570,7 +586,7 @@ final _storedProvider = StateProvider<Trip?>((ref) => redSea);
 
 /// Pumps the trip page, at phone width, or as the list's pane when [embedded].
 /// [vessel], [days] and [dives] stand in for what the page reads besides
-/// the trip.
+/// the trip; [otherDiversDiveIds] are the trip's dives no active diver sees.
 Future<TripPageHarness> pumpTripPage(
   WidgetTester tester, {
   Brightness brightness = Brightness.light,
@@ -585,6 +601,7 @@ Future<TripPageHarness> pumpTripPage(
   LiveaboardDetails? vessel,
   List<ItineraryDay> days = const [],
   List<Dive> dives = const [],
+  List<String> otherDiversDiveIds = const [],
   List<Object> extraOverrides = const [],
   Widget Function(Widget page)? wrap,
   FakeItemShares? shares,
@@ -595,13 +612,16 @@ Future<TripPageHarness> pumpTripPage(
   TripChecklistsHeld checklists = const TripChecklistsHeld(),
   List<EquipmentItem> packed = const [],
   TripCylindersHeld board = const TripCylindersHeld(),
+  FakeTripCourses? tripCourses,
+  List<Course> courses = const [],
 }) async {
   final checklistWrites = <String>[];
   final gearWrites = <String>[];
   final itemShares = shares ?? FakeItemShares();
   final vessels = FakeVessels(vessel);
   final itinerary = FakeItineraryDays(days);
-  final tripDives = FakeTripDives(candidates);
+  final tripDives = FakeTripDives(candidates)
+    ..allDiveIds = [for (final d in dives) d.id, ...otherDiversDiveIds];
   final shown = trip ?? redSea;
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -697,6 +717,13 @@ Future<TripPageHarness> pumpTripPage(
           shown.id,
         ).overrideWith((ref) async => (done: 0, total: 0)),
         tripListNotifierProvider.overrideWith((ref) => trips),
+        tripCourseRepositoryProvider.overrideWithValue(
+          tripCourses ?? FakeTripCourses(),
+        ),
+        allCoursesProvider.overrideWith((ref) async => courses),
+        courseListNotifierProvider.overrideWith(
+          (ref) => FakeCourseList(courses),
+        ),
         itemSharesRepositoryProvider.overrideWithValue(itemShares),
         hasSideTripsProvider(
           shown.id,

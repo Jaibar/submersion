@@ -11,8 +11,10 @@ import 'package:submersion/core/services/logger_service.dart';
 import 'package:submersion/core/services/sync/sync_event_bus.dart';
 import 'package:submersion/core/text/fuzzy_match.dart' show foldForSearch;
 import 'package:submersion/core/text/text_sort.dart';
+import 'package:submersion/core/view_only/trusted_writes.dart';
 import 'package:submersion/features/dive_log/data/repositories/series_id_chunks.dart';
 import 'package:submersion/features/marine_life/data/services/builtin_species_seed_version_store.dart';
+import 'package:submersion/features/marine_life/data/services/custom_species_twins.dart';
 import 'package:submersion/features/marine_life/data/services/retired_species_merger.dart';
 import 'package:submersion/features/marine_life/data/services/species_seed_service.dart';
 import 'package:submersion/features/marine_life/domain/entities/bundled_species_catalog.dart';
@@ -127,15 +129,18 @@ class SpeciesRepository {
     return row != null ? _mapRowToSpecies(row) : null;
   }
 
-  /// Create or get species (creates if doesn't exist with that name)
+  /// The species called [commonName], ignoring case, or a new one of the
+  /// diver's own. Never a group of that name (issue #5692): a caller that
+  /// may link to one resolves the name with ImportedSpeciesResolver.
   Future<domain.Species> getOrCreateSpecies({
     required String commonName,
     String? scientificName,
     required SpeciesCategory category,
   }) async {
     // Try to find existing species with same name
-    final existing = await findSpeciesByCommonName(commonName);
-    if (existing.isNotEmpty) return existing.first;
+    for (final namesake in await findSpeciesByCommonName(commonName)) {
+      if (!namesake.isGroup) return namesake;
+    }
 
     // Create new species
     final id = _uuid.v4();
@@ -165,9 +170,24 @@ class SpeciesRepository {
     );
   }
 
+  /// The group called [commonName], ignoring case, or a new one of the
+  /// diver's own (issue #5692). A species of that name is a different entry
+  /// and is never turned into the group.
+  Future<domain.Species> getOrCreateGroup({
+    required String commonName,
+    required SpeciesCategory category,
+  }) async {
+    final name = commonName.trim();
+    for (final namesake in await findSpeciesByCommonName(name)) {
+      if (namesake.isGroup) return namesake;
+    }
+    return createSpecies(commonName: name, category: category, isGroup: true);
+  }
+
   /// The species whose scientific name equals [scientificName], ignoring
-  /// case, or null. Lets a lookup select an existing row (built-in or
-  /// custom) instead of creating a twin.
+  /// case, or null. Never a group (issue #5692), which has no scientific
+  /// name. Lets a lookup select an existing row (built-in or custom) instead
+  /// of creating a twin.
   Future<domain.Species?> findSpeciesByScientificName(
     String scientificName,
   ) async {
@@ -176,6 +196,7 @@ class SpeciesRepository {
     final row = await _db
         .customSelect(
           'SELECT id FROM species WHERE unicode_lower(scientific_name) = ? '
+          'AND is_group = 0 '
           'ORDER BY is_built_in DESC, rowid LIMIT 1',
           variables: [Variable.withString(needle)],
         )
@@ -184,8 +205,11 @@ class SpeciesRepository {
     return getSpeciesById(row.data['id'] as String);
   }
 
-  /// Every species whose common name equals [commonName], ignoring case,
-  /// built-in rows first and then in the order they were added.
+  /// Every entry whose common name equals [commonName], ignoring case:
+  /// built-in species, then the diver's own entries, then built-in groups,
+  /// each in the order they were added. A caller taking the first match so
+  /// never puts a built-in group before an entry the diver made for the name
+  /// (issue #5692).
   ///
   /// unicode_lower, not LOWER: the built-in folds ASCII only, so "Étoile"
   /// and "étoile" never compared equal in SQL and each import minted a
@@ -200,7 +224,11 @@ class SpeciesRepository {
           '''
       SELECT * FROM species
       WHERE unicode_lower(common_name) = ?
-      ORDER BY is_built_in DESC, rowid
+      ORDER BY CASE
+        WHEN is_built_in = 1 AND is_group = 0 THEN 0
+        WHEN is_built_in = 0 THEN 1
+        ELSE 2
+      END, rowid
     ''',
           variables: [Variable.withString(needle.toLowerCase())],
         )
@@ -208,7 +236,9 @@ class SpeciesRepository {
     return rows.map(_mapRawRowToSpecies).toList();
   }
 
-  /// Add sighting to a dive
+  /// Add sighting to a dive. [id] is for a caller that logs the same
+  /// sighting on several devices (a merge every polling device makes), so
+  /// sync keeps one row rather than one per device.
   Future<domain.Sighting> addSighting({
     required String diveId,
     required String speciesId,
@@ -216,14 +246,15 @@ class SpeciesRepository {
     int count = 1,
     String notes = '',
     int? seenAtSeconds,
+    String? id,
   }) async {
-    final id = _uuid.v4();
+    final sightingId = id ?? _uuid.v4();
     final stored = _storedCount(abundance, count);
     await _db
         .into(_db.sightings)
         .insert(
           SightingsCompanion(
-            id: Value(id),
+            id: Value(sightingId),
             diveId: Value(diveId),
             speciesId: Value(speciesId),
             abundance: Value(abundance.storageValue),
@@ -235,7 +266,7 @@ class SpeciesRepository {
     final now = DateTime.now().millisecondsSinceEpoch;
     await _syncRepository.markRecordPending(
       entityType: 'sightings',
-      recordId: id,
+      recordId: sightingId,
       localUpdatedAt: now,
     );
     await (_db.update(_db.dives)..where((t) => t.id.equals(diveId))).write(
@@ -250,11 +281,12 @@ class SpeciesRepository {
 
     final species = await getSpeciesById(speciesId);
     return domain.Sighting(
-      id: id,
+      id: sightingId,
       diveId: diveId,
       speciesId: speciesId,
       speciesName: species?.commonName ?? 'Unknown',
       speciesCategory: species?.category,
+      isGroup: species?.isGroup ?? false,
       abundance: abundance,
       count: stored,
       notes: notes,
@@ -282,7 +314,7 @@ class SpeciesRepository {
     final results = await _db
         .customSelect(
           '''
-      SELECT s.*, sp.common_name, sp.category
+      SELECT s.*, sp.common_name, sp.category, sp.is_group
       FROM sightings s
       JOIN species sp ON s.species_id = sp.id
       WHERE s.dive_id = ?
@@ -303,7 +335,7 @@ class SpeciesRepository {
   Future<domain.Sighting?> getSightingById(String id) async {
     final row = await _db
         .customSelect(
-          'SELECT s.*, sp.common_name, sp.category '
+          'SELECT s.*, sp.common_name, sp.category, sp.is_group '
           'FROM sightings s '
           'JOIN species sp ON s.species_id = sp.id '
           'WHERE s.id = ?',
@@ -322,6 +354,7 @@ class SpeciesRepository {
       (c) => c.name == row.data['category'],
       orElse: () => SpeciesCategory.other,
     ),
+    isGroup: row.data['is_group'] == 1,
     abundance: SightingAbundance.fromStorage(row.data['abundance'] as String?),
     count: row.data['count'] as int,
     notes: (row.data['notes'] as String?) ?? '',
@@ -350,7 +383,7 @@ class SpeciesRepository {
       final results = await _db
           .customSelect(
             '''
-      SELECT s.*, sp.common_name, sp.category
+      SELECT s.*, sp.common_name, sp.category, sp.is_group
       FROM sightings s
       JOIN species sp ON s.species_id = sp.id
       WHERE s.dive_id IN ($placeholders)
@@ -365,22 +398,7 @@ class SpeciesRepository {
         (r) => r.data['common_name'] as String,
         groupOf: (r) => r.data['category'],
       )) {
-        final sighting = domain.Sighting(
-          id: row.data['id'] as String,
-          diveId: row.data['dive_id'] as String,
-          speciesId: row.data['species_id'] as String,
-          speciesName: row.data['common_name'] as String,
-          speciesCategory: SpeciesCategory.values.firstWhere(
-            (c) => c.name == row.data['category'],
-            orElse: () => SpeciesCategory.other,
-          ),
-          abundance: SightingAbundance.fromStorage(
-            row.data['abundance'] as String?,
-          ),
-          count: row.data['count'] as int,
-          notes: (row.data['notes'] as String?) ?? '',
-          seenAtSeconds: row.data['seen_at_seconds'] as int?,
-        );
+        final sighting = _sightingFromRow(row);
         byDive.putIfAbsent(sighting.diveId, () => []).add(sighting);
       }
     }
@@ -451,6 +469,34 @@ class SpeciesRepository {
     SyncEventBus.notifyLocalChange();
   }
 
+  /// Points the sighting [id] at [speciesId], leaving its amount, time and
+  /// notes as they are (issue #5884). The row and the dive are marked for
+  /// sync like any edit, so the new species reaches other devices. No row,
+  /// or a sighting already of that species, is left alone.
+  Future<void> setSightingSpecies(String id, String speciesId) async {
+    final existing = await (_db.select(
+      _db.sightings,
+    )..where((t) => t.id.equals(id))).getSingleOrNull();
+    if (existing == null || existing.speciesId == speciesId) return;
+    await (_db.update(_db.sightings)..where((t) => t.id.equals(id))).write(
+      SightingsCompanion(speciesId: Value(speciesId)),
+    );
+    final now = DateTime.now().millisecondsSinceEpoch;
+    await _syncRepository.markRecordPending(
+      entityType: 'sightings',
+      recordId: id,
+      localUpdatedAt: now,
+    );
+    await (_db.update(_db.dives)..where((t) => t.id.equals(existing.diveId)))
+        .write(DivesCompanion(updatedAt: Value(now)));
+    await _syncRepository.markRecordPending(
+      entityType: 'dives',
+      recordId: existing.diveId,
+      localUpdatedAt: now,
+    );
+    SyncEventBus.notifyLocalChange();
+  }
+
   /// Delete sighting
   Future<void> deleteSighting(String id) async {
     final existing = await (_db.select(
@@ -471,32 +517,6 @@ class SpeciesRepository {
         localUpdatedAt: now,
       );
     }
-    SyncEventBus.notifyLocalChange();
-  }
-
-  /// Delete all sightings for a dive
-  Future<void> deleteSightingsForDive(String diveId) async {
-    final existing = await (_db.select(
-      _db.sightings,
-    )..where((t) => t.diveId.equals(diveId))).get();
-    await (_db.delete(
-      _db.sightings,
-    )..where((t) => t.diveId.equals(diveId))).go();
-    for (final row in existing) {
-      await _syncRepository.logDeletion(
-        entityType: 'sightings',
-        recordId: row.id,
-      );
-    }
-    final now = DateTime.now().millisecondsSinceEpoch;
-    await (_db.update(_db.dives)..where((t) => t.id.equals(diveId))).write(
-      DivesCompanion(updatedAt: Value(now)),
-    );
-    await _syncRepository.markRecordPending(
-      entityType: 'dives',
-      recordId: diveId,
-      localUpdatedAt: now,
-    );
     SyncEventBus.notifyLocalChange();
   }
 
@@ -605,10 +625,12 @@ class SpeciesRepository {
   /// comes back at the next catalog version.
   ///
   /// The upgrade also folds each id the catalog retired into its
-  /// replacement (issue #4966), unless the diver edited the retired row.
+  /// replacement (issue #4966), unless the diver edited the retired row,
+  /// and each custom species naming a catalog animal into its built-in row
+  /// (issue #5274).
   Future<void> seedBuiltInSpecies({
     BuiltInSpeciesSeedVersionStore? versionStore,
-  }) async {
+  }) => trustedWrites(TrustedWriter.startup, () async {
     final catalog = await SpeciesSeedService.loadBundledCatalog();
     final store = versionStore;
     final upgrade =
@@ -628,7 +650,7 @@ class SpeciesRepository {
     // A failed fold leaves the version unapplied, so the next launch tries
     // again.
     if (folded) await store.markApplied(catalog.version);
-  }
+  });
 
   /// The INSERT OR IGNORE batch, or with [upgrade] the upsert that rewrites
   /// rows the diver never touched.
@@ -645,6 +667,7 @@ class SpeciesRepository {
         taxonomyClass: Value(species.taxonomyClass),
         description: Value(species.description),
         isBuiltIn: const Value(true),
+        isGroup: Value(species.isGroup),
       );
       if (upgrade) {
         batch.insert(
@@ -671,7 +694,12 @@ class SpeciesRepository {
         _db,
         _syncRepository,
       ).merge(catalog.retired, keepEdited: true);
-      if (merged) SyncEventBus.notifyLocalChange();
+      final foldedTwins = await foldCustomSpeciesTwins(
+        _db,
+        _syncRepository,
+        catalog: catalog,
+      );
+      if (merged || foldedTwins) SyncEventBus.notifyLocalChange();
       return true;
     } catch (e, stackTrace) {
       _log.error(
@@ -763,6 +791,7 @@ class SpeciesRepository {
               taxonomyClass: Value(species.taxonomyClass),
               description: Value(species.description),
               isBuiltIn: const Value(true),
+              isGroup: Value(species.isGroup),
               // Restored to the bundle means untouched again, so the next
               // catalog version may update it. A row the diver had edited is
               // re-stamped below so the restore reaches other devices.
@@ -796,7 +825,8 @@ class SpeciesRepository {
 
   /// Creates a custom (non-built-in) species, under [id] when one is given
   /// (a new species' page makes its id before Save; issue #4527, phase 3,
-  /// plan 11), else under a new one.
+  /// plan 11), else under a new one. A group ([isGroup], issue #5692) is no
+  /// one species, so it stores neither a scientific name nor a class.
   Future<domain.Species> createSpecies({
     String? id,
     required String commonName,
@@ -804,20 +834,31 @@ class SpeciesRepository {
     required SpeciesCategory category,
     String? taxonomyClass,
     String? description,
+    bool isGroup = false,
   }) async {
     final givenId = id;
     final speciesId = givenId == null || givenId.isEmpty ? _uuid.v4() : givenId;
+    final species = domain.Species(
+      id: speciesId,
+      commonName: commonName,
+      scientificName: isGroup ? null : scientificName,
+      category: category,
+      taxonomyClass: isGroup ? null : taxonomyClass,
+      description: description,
+      isGroup: isGroup,
+    );
     await _db
         .into(_db.species)
         .insert(
           SpeciesCompanion(
             id: Value(speciesId),
-            commonName: Value(commonName),
-            scientificName: Value(scientificName),
-            category: Value(category.name),
-            taxonomyClass: Value(taxonomyClass),
-            description: Value(description),
+            commonName: Value(species.commonName),
+            scientificName: Value(species.scientificName),
+            category: Value(species.category.name),
+            taxonomyClass: Value(species.taxonomyClass),
+            description: Value(species.description),
             isBuiltIn: const Value(false),
+            isGroup: Value(species.isGroup),
           ),
         );
 
@@ -829,27 +870,22 @@ class SpeciesRepository {
     );
     SyncEventBus.notifyLocalChange();
 
-    return domain.Species(
-      id: speciesId,
-      commonName: commonName,
-      scientificName: scientificName,
-      category: category,
-      taxonomyClass: taxonomyClass,
-      description: description,
-    );
+    return species;
   }
 
-  /// Update an existing species (works for both custom and built-in)
+  /// Update an existing species (works for both custom and built-in). One
+  /// turned into a group loses its scientific name and class.
   Future<void> updateSpecies(domain.Species species) async {
     await (_db.update(
       _db.species,
     )..where((t) => t.id.equals(species.id))).write(
       SpeciesCompanion(
         commonName: Value(species.commonName),
-        scientificName: Value(species.scientificName),
+        scientificName: Value(species.isGroup ? null : species.scientificName),
         category: Value(species.category.name),
-        taxonomyClass: Value(species.taxonomyClass),
+        taxonomyClass: Value(species.isGroup ? null : species.taxonomyClass),
         description: Value(species.description),
+        isGroup: Value(species.isGroup),
       ),
     );
 
@@ -860,6 +896,35 @@ class SpeciesRepository {
       localUpdatedAt: now,
     );
     SyncEventBus.notifyLocalChange();
+  }
+
+  /// Renames species [id] to [to] only while its name is still [from] and
+  /// its scientific name still [scientificName], writing the name alone
+  /// (issue #5448): one conditional write, so an edit made or synced since
+  /// they were read is never overwritten, and a species that is no longer
+  /// the one they named is left. Returns whether it renamed.
+  Future<bool> renameIfStill(
+    String id, {
+    required String from,
+    required String scientificName,
+    required String to,
+  }) async {
+    final changed =
+        await (_db.update(_db.species)..where(
+              (t) =>
+                  t.id.equals(id) &
+                  t.commonName.equals(from) &
+                  t.scientificName.equals(scientificName),
+            ))
+            .write(SpeciesCompanion(commonName: Value(to)));
+    if (changed == 0) return false;
+    await _syncRepository.markRecordPending(
+      entityType: 'species',
+      recordId: id,
+      localUpdatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    SyncEventBus.notifyLocalChange();
+    return true;
   }
 
   /// Delete a species. Throws if the species is referenced by sightings or
@@ -975,6 +1040,7 @@ class SpeciesRepository {
         sp.id as species_id,
         sp.common_name,
         sp.category,
+        sp.is_group,
         COUNT(*) as sighting_count,
         COALESCE(SUM(CASE s.abundance
           WHEN 'few' THEN 2
@@ -1009,6 +1075,7 @@ class SpeciesRepository {
         sightingCount: row.data['sighting_count'] as int,
         animalCount: row.data['animal_count'] as int,
         diveCount: row.data['dive_count'] as int,
+        isGroup: row.data['is_group'] == 1,
       );
     }).toList();
   }
@@ -1020,7 +1087,7 @@ class SpeciesRepository {
     final results = await _db
         .customSelect(
           '''
-      SELECT ss.*, sp.common_name, sp.category
+      SELECT ss.*, sp.common_name, sp.category, sp.is_group
       FROM site_species ss
       JOIN species sp ON ss.species_id = sp.id
       WHERE ss.site_id = ?
@@ -1048,6 +1115,7 @@ class SpeciesRepository {
         createdAt: DateTime.fromMillisecondsSinceEpoch(
           row.data['created_at'] as int,
         ),
+        isGroup: row.data['is_group'] == 1,
       );
     }).toList();
   }
@@ -1104,6 +1172,7 @@ class SpeciesRepository {
       category: species?.category ?? SpeciesCategory.other,
       notes: notes,
       createdAt: DateTime.fromMillisecondsSinceEpoch(now),
+      isGroup: species?.isGroup ?? false,
     );
   }
 
@@ -1171,20 +1240,6 @@ class SpeciesRepository {
     }
   }
 
-  /// Check if a species is already expected at a site
-  Future<bool> isSpeciesExpectedAtSite(String siteId, String speciesId) async {
-    final result = await _db
-        .customSelect(
-          'SELECT COUNT(*) as count FROM site_species WHERE site_id = ? AND species_id = ?',
-          variables: [
-            Variable.withString(siteId),
-            Variable.withString(speciesId),
-          ],
-        )
-        .getSingle();
-    return (result.data['count'] as int) > 0;
-  }
-
   /// Map a raw SQL query result row to a Species domain entity
   domain.Species _mapRawRowToSpecies(QueryRow row) {
     return domain.Species(
@@ -1199,6 +1254,7 @@ class SpeciesRepository {
       description: row.data['description'] as String?,
       photoPath: row.data['photo_path'] as String?,
       isBuiltIn: (row.data['is_built_in'] as int) == 1,
+      isGroup: (row.data['is_group'] as int) == 1,
     );
   }
 
@@ -1216,6 +1272,7 @@ class SpeciesRepository {
       description: row.description,
       photoPath: row.photoPath,
       isBuiltIn: row.isBuiltIn,
+      isGroup: row.isGroup,
     );
   }
 }

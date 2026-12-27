@@ -8,10 +8,14 @@ import 'package:submersion/core/constants/enums.dart';
 import 'package:submersion/core/constants/units.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
 import 'package:submersion/features/dive_log/domain/services/trim/trim_scene_builder.dart';
+import 'package:submersion/features/equipment/figure/domain/figure_palette.dart';
+import 'package:submersion/features/equipment/figure/domain/figure_role.dart';
+import 'package:submersion/features/trim_calculator/presentation/widgets/trim_artwork.gen.dart';
 import 'package:submersion/features/trim_calculator/presentation/widgets/trim_chip_layout.dart';
 import 'package:submersion/features/trim_calculator/presentation/widgets/trim_figure.dart';
 import 'package:submersion/features/trim_calculator/presentation/widgets/trim_figure_geometry.dart';
 import 'package:submersion/features/trim_calculator/presentation/widgets/trim_figure_painter.dart';
+import 'package:submersion/features/trim_calculator/presentation/widgets/trim_level_line.dart';
 import 'package:submersion/features/trim_calculator/presentation/widgets/trim_space.dart';
 import 'package:submersion/features/trim_calculator/presentation/widgets/trim_strings.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
@@ -570,4 +574,160 @@ void main() {
     );
     expect(chipTexts(tester).single, contains('-0.8 kg'));
   });
+
+  group('gear that blends into the tile is edged (issue #5249)', () {
+    // A piece of torso gear with a fixed dark fill.
+    final darkPiece = trimArtwork.values.firstWhere(
+      (p) =>
+          p.segment == TrimSegment.torso &&
+          p.paths.any((x) => x.role == FigureRole.gearDark),
+    );
+    TrimScene withDarkGear() => scene([
+      TrimElement(
+        id: 'gear',
+        label: 'Gear',
+        kind: TrimElementKind.gear,
+        sinkKg: 1,
+        spot: TrimSpot.backplate,
+        pieceIds: [darkPiece.id],
+      ),
+    ]);
+
+    Future<_RecordingCanvas> paintIn(
+      WidgetTester tester,
+      TrimScene s,
+      Brightness brightness,
+    ) async {
+      await pump(tester, s, brightness: brightness);
+      final canvas = _RecordingCanvas();
+      painterOf(tester).paint(canvas, const Size(400, 204));
+      return canvas;
+    }
+
+    testWidgets('dark gear on a dark tile gets the rim', (tester) async {
+      final canvas = await paintIn(tester, withDarkGear(), Brightness.dark);
+      final palette = painterOf(tester).palette;
+      expect(palette.needsRim(palette.gearDark), isTrue);
+      expect(canvas.strokes.where((c) => c == palette.rim), isNotEmpty);
+    });
+
+    testWidgets('a path is edged exactly when its fill blends in', (
+      tester,
+    ) async {
+      for (final brightness in Brightness.values) {
+        final canvas = await paintIn(tester, withDarkGear(), brightness);
+        final palette = painterOf(tester).palette;
+        // The body, near or far (the far limbs are shaded), is not gear.
+        final body = {
+          for (final c in [Color(palette.body), Color(palette.bodyShade)]) ...[
+            c.toARGB32(),
+            FigurePalette.darken(c.toARGB32(), 0.28),
+          ],
+        };
+        final blending = canvas.fills
+            .where(palette.needsRim)
+            .where((c) => !body.contains(c))
+            .length;
+        expect(
+          canvas.strokes.where((c) => c == palette.rim).length,
+          blending,
+          reason: '$brightness',
+        );
+      }
+    });
+
+    testWidgets('the body is never edged', (tester) async {
+      for (final brightness in Brightness.values) {
+        final canvas = await paintIn(tester, scene(const []), brightness);
+        expect(canvas.strokes, isEmpty, reason: '$brightness');
+      }
+    });
+  });
+  group('a level line through the pivot (issue #5902)', () {
+    // Ankle weights tip the diver feet down.
+    TrimScene feetHeavy() =>
+        scene([lead('a', 3, TrimSpot.ankles, type: WeightType.ankleWeights)]);
+    const size = Size(400, 300);
+
+    Future<_RecordingCanvas> paintIn(WidgetTester tester) async {
+      final s = feetHeavy();
+      expect(s.trimIn(TrimPose.standard).tiltDeg, isNot(0));
+      await pump(tester, s);
+      final canvas = _RecordingCanvas();
+      painterOf(tester).paint(canvas, size);
+      return canvas;
+    }
+
+    testWidgets('it is level through the float point while the diver tilts', (
+      tester,
+    ) async {
+      final canvas = await paintIn(tester);
+      final painter = painterOf(tester);
+      final y = painter.geometry.toCanvas(painter.geometry.floatPoint).dy;
+      final level = canvas.lines
+          .where((l) => l.color == painter.levelColor.toARGB32())
+          .toList();
+      expect(level, isNotEmpty);
+      for (final l in level) {
+        expect(l.from.dy, closeTo(y, 1e-9));
+        expect(l.to.dy, closeTo(y, 1e-9));
+      }
+      // Across the whole canvas: the rhythm may end on a gap, never short
+      // of the last dash or past the edge.
+      expect(level.first.from.dx, 0);
+      expect(level.last.to.dx, greaterThan(size.width - 2 * kTrimLevelDash));
+      expect(level.last.to.dx, lessThanOrEqualTo(size.width));
+    });
+
+    testWidgets('it is painted before the diver and the chips', (tester) async {
+      final canvas = await paintIn(tester);
+      final levelArgb = painterOf(tester).levelColor.toARGB32();
+      final firstPath = canvas.calls.indexOf('path');
+      final lastLevel = canvas.calls.lastIndexOf('line $levelArgb');
+      expect(canvas.calls.first, 'line $levelArgb');
+      expect(firstPath, greaterThan(lastLevel));
+    });
+
+    testWidgets("it takes the theme's outline variant", (tester) async {
+      for (final brightness in Brightness.values) {
+        await pump(tester, feetHeavy(), brightness: brightness);
+        final scheme = Theme.of(
+          tester.element(find.byType(TrimFigure)),
+        ).colorScheme;
+        expect(scheme.brightness, brightness);
+        expect(painterOf(tester).levelColor, scheme.outlineVariant);
+      }
+    });
+  });
+}
+
+/// Records the colour (as ARGB, since a paint hands back a colour that is
+/// not equal to the one it was given) of every path drawn, filled or
+/// stroked.
+class _RecordingCanvas implements Canvas {
+  final List<int> fills = [];
+  final List<int> strokes = [];
+
+  /// Every line drawn, with its colour.
+  final List<({Offset from, Offset to, int color})> lines = [];
+
+  /// Every path and line in the order drawn: `path`, or `line <argb>`.
+  final List<String> calls = [];
+
+  @override
+  void drawPath(Path path, Paint paint) {
+    calls.add('path');
+    (paint.style == PaintingStyle.stroke ? strokes : fills).add(
+      paint.color.toARGB32(),
+    );
+  }
+
+  @override
+  void drawLine(Offset p1, Offset p2, Paint paint) {
+    calls.add('line ${paint.color.toARGB32()}');
+    lines.add((from: p1, to: p2, color: paint.color.toARGB32()));
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }

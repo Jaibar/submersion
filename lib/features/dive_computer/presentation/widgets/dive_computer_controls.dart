@@ -8,11 +8,18 @@ import 'package:submersion/features/equipment/domain/entities/equipment_item.dar
 import 'package:submersion/features/divers/presentation/providers/diver_providers.dart';
 import 'package:submersion/features/dive_computer/presentation/providers/clock_sync_providers.dart';
 import 'package:submersion/features/dive_computer/presentation/editing/dive_computer_settings_sitting.dart';
+import 'package:submersion/features/dive_computer/presentation/editing/dive_computer_stand_in_sitting.dart';
+import 'package:submersion/features/dive_computer/presentation/providers/sidemount_stand_in_providers.dart';
+import 'package:submersion/features/dive_computer/presentation/widgets/dive_computer_stand_in_card.dart';
+import 'package:submersion/features/dive_computer/presentation/widgets/stand_in_sweep_offer.dart';
+import 'package:submersion/core/theme/spacing.dart';
+import 'package:submersion/core/utils/log_failure.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/features/dive_computer/domain/entities/dive_computer_connection.dart';
 import 'package:submersion/features/dive_computer/domain/services/download_connection_selection.dart';
 import 'package:submersion/features/dive_computer/domain/services/known_computer_reacquisition.dart';
 import 'package:submersion/features/dive_computer/presentation/providers/dive_computer_connection_providers.dart';
+import 'package:submersion/features/dive_computer/presentation/providers/dive_computer_item_merge_providers.dart';
 import 'package:submersion/features/dive_computer/presentation/utils/connection_presentation.dart';
 import 'package:submersion/features/dive_computer/presentation/widgets/dive_computer_actions_card.dart';
 import 'package:submersion/features/dive_computer/presentation/widgets/dive_computer_auto_download_card.dart';
@@ -113,18 +120,10 @@ class _Controls extends ConsumerWidget {
               ),
       );
     }
-    final operations = controller == null
-        ? null
-        : (
-            reason: recordOperationReason(
-              context.l10n,
-              recordOperationBlockOf(controller),
-            ),
-            run: recordOperationRunnerOf(
-              controller,
-              record: 'dive computer ${computer.id}',
-            ),
-          );
+    final operations = itemPageOperations(
+      context,
+      record: 'dive computer ${computer.id}',
+    );
     final connections =
         ref.watch(diveComputerConnectionsProvider(computer.id)).valueOrNull ??
         const <DiveComputerConnection>[];
@@ -148,6 +147,19 @@ class _Controls extends ConsumerWidget {
         DiveComputerStatsCard(computer: computer),
         const SizedBox(height: 16),
         DiveComputerClockSyncCard(computer: computer, control: control),
+        const SizedBox(height: Spacing.s16),
+        DiveComputerStandInCard(
+          shown:
+              (session == null ? null : heldStandInChoice(session)) ??
+              storedStandInChoice(computer),
+          stored: storedStandInChoice(computer),
+          onChanged: _standInChange(context, ref, controller),
+          onApplyPast: () => runDiveComputerOperation(
+            operations,
+            () => applyStandInToPastDives(context, ref, computer),
+            'apply the sidemount stand-in setting to past dives',
+          ),
+        ),
         // Only where the passive scan could find it, judged as the download
         // page sees the computer here (its connections name BLE or Classic,
         // which the legacy type does not): on a USB, Classic or
@@ -161,8 +173,98 @@ class _Controls extends ConsumerWidget {
   }
 }
 
+extension on _Controls {
+  /// How the stand-in card takes a change: held in the gear item's sitting
+  /// while its card is open, nothing while the page is locked, and written
+  /// at once where the page edits nothing in place, where turning it on
+  /// offers to fix past dives as the gear item's Save does.
+  ValueChanged<StandInChoice>? _standInChange(
+    BuildContext context,
+    WidgetRef ref,
+    RecordEditController<EquipmentItem>? controller,
+  ) {
+    if (controller == null) {
+      return (next) => logFailure(
+        _writeStandInNow(context, ref, next),
+        DiveComputerControls,
+        'save the sidemount stand-in setting',
+      );
+    }
+    final editing = this.editing;
+    if (editing == null) return null;
+    return (next) => holdStandInChoice(editing, computer: computer, next: next);
+  }
+
+  /// Writes [next] at once and, when it turns the setting on, offers the
+  /// past-dive fix with it.
+  Future<void> _writeStandInNow(
+    BuildContext context,
+    WidgetRef ref,
+    StandInChoice next,
+  ) async {
+    final turnsOn = next.on && !computer.sidemountStandIn;
+    final sweep = ref.read(sidemountStandInSweepProvider);
+    await ref
+        .read(diveComputerNotifierProvider.notifier)
+        .setSidemountStandIn(
+          computer.id,
+          enabled: next.on,
+          realSlot: next.realSlot,
+          leftSlot: next.leftSlot,
+        );
+    if (!turnsOn || !context.mounted) return;
+    final setting = (realSlot: next.realSlot, leftSlot: next.leftSlot);
+    await offerStandInSweep(
+      context,
+      count: () => sweep.countQualifying(computer.id, setting),
+      apply: () => sweep.apply(computer.id, setting),
+    );
+  }
+}
+
+/// Offers to fix [computer]'s past dives with its saved stand-in setting
+/// (issue #5484), answering whether any changed.
+Future<bool> applyStandInToPastDives(
+  BuildContext context,
+  WidgetRef ref,
+  DiveComputer computer,
+) async {
+  final setting = computer.standInSetting;
+  if (setting == null) return false;
+  final sweep = ref.read(sidemountStandInSweepProvider);
+  return offerStandInSweep(
+    context,
+    count: () => sweep.countQualifying(computer.id, setting),
+    apply: () => sweep.apply(computer.id, setting),
+  );
+}
+
 /// The section title, with the favourite star and the merge action that
 /// were on the computer page's app bar.
+/// How the page's Merge opens, or null where it offers none: for a record
+/// with an item, the item picker when the item can be merged; for a record
+/// whose gear item was deleted, the picker that joins it to an item (#5840).
+Future<bool> Function()? _openMerge(
+  BuildContext context,
+  WidgetRef ref,
+  DiveComputer computer,
+) {
+  final itemId = computer.equipmentId;
+  if (itemId == null) {
+    // Only into the active diver's own items, so only their own record.
+    final activeDiverId = ref.watch(validatedCurrentDiverIdProvider).value;
+    final owner = computer.diverId;
+    if (activeDiverId != null && owner != null && owner != activeDiverId) {
+      return null;
+    }
+    return () => showLooseComputerMergePicker(context, ref, computer);
+  }
+  final mergeable =
+      ref.watch(computerItemMergeableProvider(itemId)).value ?? false;
+  if (!mergeable) return null;
+  return () => showComputerItemMergePicker(context, ref, itemId);
+}
+
 class _Header extends ConsumerWidget {
   const _Header({required this.computer, this.control, this.operations});
 
@@ -223,20 +325,18 @@ class _Header extends ConsumerWidget {
             },
             tooltip: l10n.diveComputer_action_setFavorite,
           ),
-        RecordOperationButton(
-          reason: operations?.reason,
-          onPressed: () => runDiveComputerOperation(
-            operations,
-            () => showDiveComputerMergePicker(context, ref, computer),
-            'open merge picker',
+        if (_openMerge(context, ref, computer) case final open?)
+          RecordOperationButton(
+            reason: operations?.reason,
+            onPressed: () =>
+                runDiveComputerOperation(operations, open, 'open merge picker'),
+            builder: (onPressed) => IconButton(
+              key: const ValueKey('dive_computer_merge'),
+              icon: const Icon(Icons.merge_type),
+              tooltip: l10n.diveComputer_detail_mergeMenu,
+              onPressed: onPressed,
+            ),
           ),
-          builder: (onPressed) => IconButton(
-            key: const ValueKey('dive_computer_merge'),
-            icon: const Icon(Icons.merge_type),
-            tooltip: l10n.diveComputer_detail_mergeMenu,
-            onPressed: onPressed,
-          ),
-        ),
       ],
     );
   }

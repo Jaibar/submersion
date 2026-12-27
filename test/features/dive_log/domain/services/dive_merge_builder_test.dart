@@ -353,6 +353,37 @@ void main() {
   });
 
   group('build - metadata', () {
+    test("weather conditions: every dive's conditions are kept (#5578)", () {
+      final a = dive(
+        'a',
+        entry: DateTime.utc(2026, 7, 1, 9),
+      ).copyWith(weatherConditions: {WeatherCondition.fog});
+      final b = dive('b', entry: DateTime.utc(2026, 7, 1, 10));
+      final c = dive('c', entry: DateTime.utc(2026, 7, 1, 11)).copyWith(
+        weatherConditions: {WeatherCondition.storm, WeatherCondition.fog},
+      );
+      expect(builder.build([c, a, b]).mergedDive.weatherConditions, {
+        WeatherCondition.fog,
+        WeatherCondition.storm,
+      });
+    });
+
+    test('exposure protection: first non-null wins (#5144)', () {
+      final a = dive('a', entry: DateTime.utc(2026, 7, 1, 9));
+      final b = dive(
+        'b',
+        entry: DateTime.utc(2026, 7, 1, 10),
+      ).copyWith(exposureProtection: ExposureProtection.semiDry);
+      final c = dive(
+        'c',
+        entry: DateTime.utc(2026, 7, 1, 11),
+      ).copyWith(exposureProtection: ExposureProtection.drysuit);
+      expect(
+        builder.build([c, a, b]).mergedDive.exposureProtection,
+        ExposureProtection.semiDry,
+      );
+    });
+
     test('boat fields and surface conditions: first non-null wins (#3229)', () {
       final a = dive(
         'a',
@@ -856,6 +887,26 @@ void main() {
       ).copyWith(visibilityMinMeters: 6, visibilityMaxMeters: 12);
       final merged = builder.build([a, b]).mergedDive;
       expect(merged.visibilityRange, const VisibilityRange(maxM: 2));
+    });
+  });
+
+  group('build - swell (issue #5197)', () {
+    Dive at(String id, int hour) =>
+        dive(id, entry: DateTime.utc(2026, 7, 1, hour), runtimeMin: 20);
+
+    test('a height from any source wins over an earlier range', () {
+      final a = at('a', 9).copyWith(swellMinMeters: 0.5, swellMaxMeters: 1.25);
+      final b = at('b', 10).copyWith(swellHeight: 0.8);
+      final merged = builder.build([a, b]).mergedDive;
+      expect(merged.swellHeight, 0.8);
+      expect(merged.swellRange, isNull);
+    });
+
+    test('the range comes whole from one source', () {
+      final a = at('a', 9).copyWith(swellMaxMeters: 0.1);
+      final b = at('b', 10).copyWith(swellMinMeters: 0.5, swellMaxMeters: 1.25);
+      final merged = builder.build([a, b]).mergedDive;
+      expect(merged.swellRange, const VisibilityRange(maxM: 0.1));
     });
   });
 }

@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:submersion/core/database/database.dart';
 import 'package:submersion/core/services/shared_library/backup/library_backup_archive.dart';
+import 'package:submersion/core/services/shared_library/backup/library_backup_file.dart';
 import 'package:submersion/core/services/shared_library/backup/library_backup_record.dart';
 import 'package:submersion/core/services/shared_library/crypto/canonical_json.dart';
 import 'package:submersion/core/services/shared_library/crypto/library_signer.dart';
@@ -14,6 +15,7 @@ import 'package:submersion/core/services/shared_library/shared_library_membershi
 import 'package:submersion/core/services/shared_library/shared_library_models.dart';
 import 'package:submersion/core/services/shared_library/shared_library_store.dart';
 import 'package:submersion/core/services/shared_library/shared_library_transport.dart';
+import 'package:submersion/core/models/log_entry.dart';
 import 'package:submersion/core/services/logger_service.dart';
 import 'package:submersion/core/services/sync/sync_coordinator.dart';
 import 'package:submersion/features/demo_mode/data/demo_mode_gate.dart';
@@ -30,18 +32,27 @@ class LibraryBackupService {
     required Future<String> Function() backupsDirectory,
     String appVersion = 'unknown',
     DateTime Function()? now,
+    int maxBackupBytes = LibraryBackupArchive.maxBytes,
   }) : _store = store,
        _memberships = memberships,
        _backupsDirectory = backupsDirectory,
        _appVersion = appVersion,
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _maxBackupBytes = maxBackupBytes;
 
   final SharedLibraryStore _store;
   final SharedLibraryMembershipService _memberships;
   final Future<String> Function() _backupsDirectory;
   final String _appVersion;
   final DateTime Function() _now;
-  final _log = LoggerService.forClass(LibraryBackupService);
+
+  /// The most a backup's files may expand to: the archive's cap, which only
+  /// a test lowers.
+  final int _maxBackupBytes;
+  final _log = LoggerService.forClass(
+    LibraryBackupService,
+    category: LogCategory.backup,
+  );
 
   Future<String> _dirOf(String libraryId) async {
     if (!SharedLibraryLayout.isValidLibraryId(libraryId)) {
@@ -135,6 +146,7 @@ class LibraryBackupService {
       files: files,
       header: header,
       key: key,
+      maxBytes: _maxBackupBytes,
     );
     final name = _fileName(library, at, header.backupId);
     final local = p.join(await _dirOf(libraryId), name);
@@ -242,7 +254,15 @@ class LibraryBackupService {
       );
       return false;
     }
-    await backUpHeld(libraryId: libraryId, diverId: diverId, automatic: true);
+    try {
+      await backUpHeld(libraryId: libraryId, diverId: diverId, automatic: true);
+    } on LibraryTooLargeToBackUpError {
+      // Counted as this interval's attempt: the library will not shrink by
+      // the next sync, and each try downloads all of it first.
+      await _store.setLibraryStatus(libraryId, lastAutoBackupAt: now);
+      _log.warning('Library $libraryId is too large to back up');
+      return false;
+    }
     await _store.setLibraryStatus(libraryId, lastAutoBackupAt: now);
     await _prune(libraryId, diverId);
     return true;
@@ -438,7 +458,10 @@ class LibraryBackupService {
     final library = await _store.getLibrary(libraryId);
     if (library == null) throw StateError('library $libraryId not connected');
     final t = await _memberships.transportForLibrary(library);
-    final zip = await t.readBackup(record.fileName);
+    final zip = await t.readBackup(
+      record.fileName,
+      maxBytes: maxLibraryBackupFileBytes,
+    );
     if (zip == null) throw StateError('backup ${record.fileName} is gone');
     final local = p.join(await _dirOf(libraryId), record.fileName);
     await File(local).writeAsBytes(zip, flush: true);
@@ -452,7 +475,7 @@ class LibraryBackupService {
     required String libraryId,
     required String path,
   }) async {
-    final bytes = await File(path).readAsBytes();
+    final bytes = await readLibraryBackupFile(path);
     final contents = await LibraryBackupArchive.read(bytes);
     if (contents.header.libraryId != libraryId) {
       throw const BackupRefusedError('otherLibrary');

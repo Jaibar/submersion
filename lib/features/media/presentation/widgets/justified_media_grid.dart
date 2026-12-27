@@ -223,6 +223,17 @@ class JustifiedMediaTable {
   /// The header's index in its group, or -1 for a thumbnail.
   int headerIndexOf(int cell) => _slots[cell] < 0 ? -1 - _slots[cell] : -1;
 
+  /// How many groups the table lays out.
+  int get sectionCount => _sections.length;
+
+  /// How many thumbnails group [section] holds in this table.
+  int tileCountOf(int section) => _sections[section].ratios.length;
+
+  /// The first cell of group [section]: its first header, or its first
+  /// thumbnail when it has no header.
+  int firstCellOf(int section) =>
+      _sectionFirstTile[section] - _sections[section].headerExtents.length;
+
   /// The cell of thumbnail [tileIndex] in group [section].
   int cellOf(int section, int tileIndex) =>
       _sectionFirstTile[section] + tileIndex;
@@ -316,21 +327,6 @@ class JustifiedMediaTable {
     final last = sectionOf(cell);
     if (other._sections.length <= last) return false;
     for (var s = 0; s <= last; s++) {
-      final mine = _sections[s];
-      final theirs = other._sections[s];
-      if (mine.ratios.length != theirs.ratios.length ||
-          mine.headerExtents.length != theirs.headerExtents.length) {
-        return false;
-      }
-    }
-    return true;
-  }
-
-  /// Whether [other] holds the same cells in the same order, however it lays
-  /// them out, so a cell index means the same thing in both.
-  bool hasSameCellsAs(JustifiedMediaTable other) {
-    if (other._sections.length != _sections.length) return false;
-    for (var s = 0; s < _sections.length; s++) {
       final mine = _sections[s];
       final theirs = other._sections[s];
       if (mine.ratios.length != theirs.ratios.length ||

@@ -16,12 +16,14 @@ import 'package:submersion/features/dive_sites/data/repositories/site_repository
 import 'package:submersion/features/dive_sites/domain/entities/dive_site.dart';
 import 'package:submersion/features/dive_sites/presentation/providers/site_providers.dart';
 import 'package:submersion/features/dive_sites/presentation/widgets/site_map_content.dart';
+import 'package:submersion/features/dive_sites/presentation/widgets/sites_map_attribution.dart';
 import 'package:submersion/features/maps/domain/entities/heat_map_point.dart';
 import 'package:submersion/features/maps/presentation/providers/heat_map_providers.dart';
 import 'package:submersion/features/maps/presentation/widgets/my_location_button.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:submersion/features/site_scape/presentation/site_terrain_pane.dart';
 import 'package:submersion/l10n/arb/app_localizations.dart';
+import 'package:submersion/features/maps/presentation/widgets/map_corner_controls.dart';
 
 import '../../../../helpers/glyph_contrast.dart';
 import '../../../../helpers/mock_providers.dart';
@@ -140,8 +142,9 @@ void main() {
     );
 
     expect(find.byType(FlutterMap), findsOneWidget);
-    expect(find.byIcon(Icons.zoom_out_map), findsOneWidget);
+    expect(find.byIcon(kFitAllIcon), findsOneWidget);
     expect(find.byType(MyLocationButton), findsOneWidget);
+    expect(find.byType(SitesMapAttribution), findsOneWidget);
 
     // Tapping empty map (a corner, away from the centered marker) clears the
     // selection via the map's onTap. No animation, so this is teardown-safe.
@@ -226,7 +229,11 @@ void main() {
     expect(find.byType(OverlayImageLayer), findsNothing);
   });
 
-  testWidgets('depth overlay needs a selection', (tester) async {
+  testWidgets('depth follows the map view, with no site selected', (
+    tester,
+  ) async {
+    // Since #5356 depth is drawn for whatever the map shows, not around the
+    // selected site.
     await _pump(
       tester,
       sites: [SiteWithDiveCount(site: _site(), diveCount: 3)],
@@ -234,7 +241,7 @@ void main() {
         seascapeAppearance: SeascapeAppearance(mapDepthOverlay: true),
       ),
     );
-    expect(find.byType(OverlayImageLayer), findsNothing);
+    expect(find.byType(OverlayImageLayer), findsOneWidget);
   });
 
   testWidgets('info card terrain button morphs the pane to 3D in place', (
@@ -326,7 +333,7 @@ void main() {
     await tester.pump();
     expect(_camera(tester).zoom, closeTo(8, 1e-6));
 
-    await tester.tap(find.byIcon(Icons.zoom_out_map));
+    await tester.tap(find.byIcon(kFitAllIcon));
     await tester.pump();
 
     final camera = _camera(tester);

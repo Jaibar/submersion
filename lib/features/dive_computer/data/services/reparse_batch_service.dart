@@ -1,14 +1,21 @@
-import 'package:drift/drift.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart' show PlatformException;
+
+import 'package:drift/drift.dart';
 import 'package:libdivecomputer_plugin/libdivecomputer_plugin.dart' as pigeon;
 
 import 'package:submersion/core/database/database.dart';
 import 'package:submersion/core/services/change_log/change_log_scope.dart';
 import 'package:submersion/core/services/logger_service.dart';
-import 'package:submersion/features/dive_computer/data/services/reparse_empty_parse.dart';
+import 'package:submersion/core/services/sync/sync_event_bus.dart';
+import 'package:submersion/features/data_quality/data/services/quality_scan_service.dart';
+import 'package:submersion/features/transmitters/data/services/transmitter_auto_registrar.dart';
 import 'package:submersion/features/dive_computer/data/services/reparse_service.dart';
+import 'package:submersion/features/dive_computer/data/services/reparse_source_log.dart';
 import 'package:submersion/features/dive_log/data/repositories/series_id_chunks.dart';
+import 'package:submersion/features/dive_log/data/services/cylinder_hand_set_fields.dart';
 import 'package:submersion/features/dive_log/data/services/hand_set_fields.dart';
+import 'package:submersion/features/dive_log/data/services/hand_set_snapshot.dart';
 import 'package:submersion/features/dive_log/data/services/derived_metrics_scheduler.dart';
 import 'package:submersion/features/equipment/data/services/sensor_summary_scheduler.dart';
 
@@ -89,28 +96,46 @@ class ComputerRawDataCount {
 /// Every batch re-parse runs through [run]: selected dives, the whole log
 /// and one computer's dives. Work is counted per dive: each of a dive's
 /// sources is parsed before any is written, so a parse failure leaves the
-/// whole dive untouched. The writes themselves stay
-/// [ReparseService.applyParsedUpdate], one transaction per source.
+/// whole dive untouched. All source writes for the dive commit together.
 class ReparseBatchService {
   ReparseBatchService(
     this._reparse, {
     void Function(List<String> diveIds)? scheduleRefresh,
-  }) : _scheduleRefresh = scheduleRefresh ?? _scheduleDerivedRefresh;
+    Future<void> Function(List<String> diveIds)? registerTransmitters,
+  }) : _scheduleRefresh = scheduleRefresh ?? _scheduleDerivedRefresh,
+       _registerTransmitters =
+           registerTransmitters ?? registerTransmittersForDives;
 
   static final _log = LoggerService.forClass(ReparseBatchService);
 
   final ReparseService _reparse;
 
   /// Queues the data computed from a dive's profile strands for the dives a
-  /// run rewrote. Injected in tests.
+  /// run rewrote, and a quality scan, as every other rewrite queues one: a
+  /// finding the fix removed, or a source conflict over the values it
+  /// changed, would otherwise stay open. Injected in tests.
   final void Function(List<String> diveIds) _scheduleRefresh;
 
+  /// Gives a serial a re-parse read its Transmitter item (#3676). Injected
+  /// in tests.
+  final Future<void> Function(List<String> diveIds) _registerTransmitters;
+
   static void _scheduleDerivedRefresh(List<String> diveIds) {
+    scheduleQualityScan(diveIds);
     scheduleSensorSummaryRefresh(diveIds);
     scheduleDerivedMetricsRefresh(diveIds);
   }
 
   AppDatabase get _db => _reparse.db;
+
+  /// The version a run records on the sources it rewrites, once read. The
+  /// service lives as long as its provider, so a failed read is asked again
+  /// on the next dive rather than kept: one platform error must not stop
+  /// every later run recording the version.
+  String? _libdcVersionRead;
+
+  Future<String?> _libdcVersion() async =>
+      _libdcVersionRead ??= await _reparse.currentLibdivecomputerVersion();
 
   /// Every dive with raw data, oldest first, for [diverId] (every diver when
   /// null).
@@ -225,31 +250,11 @@ class ReparseBatchService {
     String? computerId,
     void Function(int done, int total)? onProgress,
     bool Function()? isCancelled,
-  }) => ChangeLogScope.bulk(
-    _db,
-    label: ChangeLogLabels.reparse,
-    body: () => _run(
-      diveIds,
-      parseFn: parseFn,
-      computerId: computerId,
-      onProgress: onProgress,
-      isCancelled: isCancelled,
-    ),
-  );
-
-  Future<ReparseBatchResult> _run(
-    List<String> diveIds, {
-    required RawDiveParseFn parseFn,
-    String? computerId,
-    void Function(int done, int total)? onProgress,
-    bool Function()? isCancelled,
   }) async {
     final total = diveIds.length;
     final failures = <ReparseDiveFailure>[];
     final changed = <String>[];
-    // Succeeded dives plus failed ones that a write fault left partly
-    // rewritten: both need their derived data recomputed.
-    final rewritten = <String>[];
+    String? operationId;
     var skipped = 0;
     var notProcessed = 0;
     var profilesPreserved = 0;
@@ -261,16 +266,20 @@ class ReparseBatchService {
         break;
       }
       final diveId = diveIds[i];
-      final outcome = await _reparseOne(diveId, parseFn, computerId);
+      final outcome = await _reparseOne(
+        diveId,
+        parseFn,
+        computerId,
+        reopenId: operationId,
+      );
       switch (outcome) {
         case _Skipped():
           skipped++;
-        case _Failed(:final error, :final partlyApplied):
+        case _Failed(:final error):
           failures.add(ReparseDiveFailure(diveId: diveId, error: error));
-          if (partlyApplied) rewritten.add(diveId);
         case _Succeeded(:final sourcesPreserved, :final keptHandSet):
+          operationId = outcome.operationId;
           changed.add(diveId);
-          rewritten.add(diveId);
           if (sourcesPreserved > 0) profilesPreserved++;
           if (keptHandSet) handSetKept++;
       }
@@ -279,7 +288,7 @@ class ReparseBatchService {
 
     // The re-parse rewrote the profile strands; the sensor summary and the
     // derived metrics are computed from them.
-    if (rewritten.isNotEmpty) _scheduleRefresh(rewritten);
+    if (changed.isNotEmpty) _scheduleRefresh(changed);
 
     return ReparseBatchResult(
       total: total,
@@ -304,41 +313,8 @@ class ReparseBatchService {
   Future<({List<String> errors, int profilesPreserved})> reparseSingleDive(
     String diveId, {
     required RawDiveParseFn parseFn,
-    Iterable<HandSetChange> replaceHandSet = const [],
-  }) => ChangeLogScope.bulk(
-    _db,
-    label: ChangeLogLabels.reparse,
-    body: () => _reparseSingle(diveId, parseFn, replaceHandSet),
-  );
-
-  /// The values the diver set by hand that re-parsing [diveId] would
-  /// replace, each with the parse's value (issue #4909). Parses as
-  /// [reparseSingleDive] does and writes nothing. None when the dive has no
-  /// raw data or a source fails to parse: the re-parse itself then reports
-  /// it.
-  Future<List<HandSetChange>> previewSingleDive(
-    String diveId, {
-    required RawDiveParseFn parseFn,
+    Iterable<HandSetReviewChange> replaceHandSet = const [],
   }) async {
-    if (!await hasHandSetMarks(_db, diveId)) return const [];
-    final parsed = await _parseSources(diveId, parseFn, null);
-    if (parsed.stop != null) return const [];
-    return [
-      for (final (source, dive) in parsed.sources)
-        ...await _reparse.previewHandSetChanges(
-          diveId: diveId,
-          sourceRowId: source.id,
-          parsed: dive,
-          descriptorVendor: source.descriptorVendor,
-        ),
-    ];
-  }
-
-  Future<({List<String> errors, int profilesPreserved})> _reparseSingle(
-    String diveId,
-    RawDiveParseFn parseFn,
-    Iterable<HandSetChange> replaceHandSet,
-  ) async {
     final outcome = await _reparseOne(
       diveId,
       parseFn,
@@ -348,13 +324,39 @@ class ReparseBatchService {
     switch (outcome) {
       case _Skipped():
         return (errors: const <String>[], profilesPreserved: 0);
-      case _Failed(:final error, :final partlyApplied):
-        if (partlyApplied) _scheduleRefresh([diveId]);
+      case _Failed(:final error):
         return (errors: [error], profilesPreserved: 0);
       case _Succeeded(:final sourcesPreserved):
         _scheduleRefresh([diveId]);
         return (errors: const <String>[], profilesPreserved: sourcesPreserved);
     }
+  }
+
+  /// The values the diver set by hand that re-parsing [diveId] would
+  /// replace, each with the parse's value (issue #4909). Parses as
+  /// [reparseSingleDive] does and writes nothing. None when the dive has no
+  /// raw data or a source fails to parse: the re-parse itself then reports
+  /// it.
+  Future<List<HandSetReviewChange>> previewSingleDive(
+    String diveId, {
+    required RawDiveParseFn parseFn,
+  }) async {
+    if (!await hasHandSetMarks(_db, diveId) &&
+        !await hasCylinderHandSetMarks(_db, diveId) &&
+        !await hasUnmarkedCorrections(_db, diveId)) {
+      return const [];
+    }
+    final parsed = await _parseSources(diveId, parseFn, null);
+    if (parsed.stop != null) return const [];
+    return [
+      for (final (source, dive, _) in parsed.sources)
+        ...await _reparse.previewHandSetChanges(
+          diveId: diveId,
+          sourceRowId: source.id,
+          parsed: dive,
+          descriptorVendor: source.descriptorVendor,
+        ),
+    ];
   }
 
   /// Parses every source of [diveId] first, then applies them all, so a
@@ -363,7 +365,8 @@ class ReparseBatchService {
     String diveId,
     RawDiveParseFn parseFn,
     String? computerId, {
-    Iterable<HandSetChange> replaceHandSet = const [],
+    String? reopenId,
+    Iterable<HandSetReviewChange> replaceHandSet = const [],
   }) async {
     final (:stop, sources: parsed) = await _parseSources(
       diveId,
@@ -371,48 +374,107 @@ class ReparseBatchService {
       computerId,
     );
     if (stop != null) return stop;
+    // Read before the write: the build's parser, not the one that parsed
+    // the bytes when they were downloaded.
+    final libdcVersion = await _libdcVersion();
 
-    var sourcesPreserved = 0;
-    var keptHandSet = false;
-    var appliedAny = false;
-    for (final (source, dive) in parsed) {
-      try {
-        final outcome = await _reparse.applyParsedUpdate(
-          diveId: diveId,
-          sourceRowId: source.id,
-          parsed: dive,
-          descriptorVendor: source.descriptorVendor,
-          descriptorProduct: source.descriptorProduct,
-          descriptorModel: source.descriptorModel,
-          libdivecomputerVersion: source.libdivecomputerVersion,
-          replaceHandSet: replaceHandSet,
-        );
-        if (outcome.profilePreserved) sourcesPreserved++;
-        if (outcome.handSetKept.isNotEmpty) keptHandSet = true;
-        appliedAny = true;
-      } catch (e, stackTrace) {
-        // A database fault: sources already applied stay applied.
-        _log.error(
-          'Re-parse of dive $diveId failed while writing',
-          error: e,
-          stackTrace: stackTrace,
-        );
-        return _Failed(reparseErrorText(e), partlyApplied: appliedAny);
-      }
+    // The context used by SQLite's change-log triggers is database-wide.
+    // Install and restore it inside the write transaction so another writer
+    // cannot join this operation, including while a native parse is pending.
+    final _Succeeded result;
+    try {
+      result = await SyncEventBus.holdNotices(
+        () => _db.transaction(
+          () => ChangeLogScope.bulk(
+            _db,
+            label: ChangeLogLabels.reparse,
+            reopenId: reopenId,
+            body: () async {
+              var sourcesPreserved = 0;
+              var keptHandSet = false;
+              final current = {
+                for (final row in await _reparse.getSourcesForDiveReparse(
+                  diveId,
+                ))
+                  row.id: row,
+              };
+              for (final (source, dive, model) in parsed) {
+                final latest = current[source.id];
+                if (latest == null ||
+                    latest.descriptorVendor != source.descriptorVendor ||
+                    latest.descriptorProduct != source.descriptorProduct ||
+                    latest.descriptorModel != source.descriptorModel ||
+                    (computerId != null && latest.computerId != computerId) ||
+                    !listEquals(latest.rawData, source.rawData)) {
+                  throw StateError(
+                    'The archived recording changed while it was being parsed.',
+                  );
+                }
+                final outcome = await _reparse.applyParsedUpdate(
+                  diveId: diveId,
+                  sourceRowId: source.id,
+                  parsed: dive,
+                  descriptorVendor: source.descriptorVendor,
+                  descriptorProduct: source.descriptorProduct,
+                  descriptorModel: model,
+                  libdivecomputerVersion:
+                      libdcVersion ?? source.libdivecomputerVersion,
+                  replaceHandSet: replaceHandSet,
+                  registerTransmitters: false,
+                );
+                if (outcome.profilePreserved) sourcesPreserved++;
+                if (outcome.handSetKept.isNotEmpty) keptHandSet = true;
+              }
+              return _Succeeded(
+                operationId: ChangeLogScope.currentOperationId!,
+                sourcesPreserved: sourcesPreserved,
+                keptHandSet: keptHandSet,
+              );
+            },
+          ),
+        ),
+      );
+    } catch (e, stackTrace) {
+      _log.error(
+        'Re-parse of dive $diveId failed while writing',
+        error: e,
+        stackTrace: stackTrace,
+      );
+      return _Failed(reparseErrorText(e));
     }
-    return _Succeeded(
-      sourcesPreserved: sourcesPreserved,
-      keptHandSet: keptHandSet,
-    );
+    // A serial the re-parse reads for the first time gets its Transmitter
+    // item (#3676). After the dive's commit, since registration is
+    // best-effort and never fails the dive, but filed under the same
+    // operation, so Undo takes the item back with the re-parse. Its own
+    // transaction keeps another writer out of that operation. The dive has
+    // committed, so a failure here (a reopen it cannot find, a database
+    // fault) is logged, never reported as the dive's, nor let stop the run.
+    try {
+      await _db.transaction(
+        () => ChangeLogScope.bulk(
+          _db,
+          label: ChangeLogLabels.reparse,
+          reopenId: result.operationId,
+          body: () => _registerTransmitters([diveId]),
+        ),
+      );
+    } catch (e, stackTrace) {
+      _log.warning(
+        'Registering transmitters after re-parsing dive $diveId failed',
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+    return result;
   }
 
   /// Every source of [diveId] (only [computerId]'s, when given) with its
-  /// parse, or the outcome that stops the dive before anything is written:
+  /// parse and the computer model that read it, or the outcome that stops the dive before anything is written:
   /// skipped when none has raw data, failed when any cannot be parsed.
   Future<
     ({
       _DiveOutcome? stop,
-      List<(DiveDataSourcesData, pigeon.ParsedDive)> sources,
+      List<(DiveDataSourcesData, pigeon.ParsedDive, int model)> sources,
     })
   >
   _parseSources(
@@ -422,7 +484,7 @@ class ReparseBatchService {
   ) async {
     ({
       _DiveOutcome? stop,
-      List<(DiveDataSourcesData, pigeon.ParsedDive)> sources,
+      List<(DiveDataSourcesData, pigeon.ParsedDive, int model)> sources,
     })
     stopWith(_DiveOutcome outcome) => (stop: outcome, sources: const []);
 
@@ -444,7 +506,7 @@ class ReparseBatchService {
     }
     if (sources.isEmpty) return stopWith(const _Skipped());
 
-    final parsed = <(DiveDataSourcesData, pigeon.ParsedDive)>[];
+    final parsed = <(DiveDataSourcesData, pigeon.ParsedDive, int)>[];
     for (final source in sources) {
       final vendor = source.descriptorVendor;
       final product = source.descriptorProduct;
@@ -453,11 +515,14 @@ class ReparseBatchService {
         return stopWith(const _Failed(missingDescriptorsError));
       }
       try {
-        final dive = await parseFn(vendor, product, model, source.rawData!);
-        if (isEmptyParse(dive)) {
-          return stopWith(_Failed(const EmptyParseException().toString()));
-        }
-        parsed.add((source, dive));
+        final log = await decodeSourceLog(
+          source,
+          vendor: vendor,
+          product: product,
+          model: model,
+          parseFn: parseFn,
+        );
+        parsed.add((source, log.dive, log.model));
       } catch (e) {
         return stopWith(_Failed(reparseErrorText(e)));
       }
@@ -475,15 +540,18 @@ class _Skipped extends _DiveOutcome {
 }
 
 class _Failed extends _DiveOutcome {
-  const _Failed(this.error, {this.partlyApplied = false});
+  const _Failed(this.error);
   final String error;
-
-  /// An earlier source of the dive was written before this one failed.
-  final bool partlyApplied;
 }
 
 class _Succeeded extends _DiveOutcome {
-  const _Succeeded({required this.sourcesPreserved, this.keptHandSet = false});
+  const _Succeeded({
+    required this.operationId,
+    required this.sourcesPreserved,
+    required this.keptHandSet,
+  });
+
+  final String operationId;
 
   /// A value the diver set by hand stayed where the parse differed.
   final bool keptHandSet;

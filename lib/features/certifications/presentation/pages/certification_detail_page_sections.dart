@@ -12,15 +12,37 @@ extension _CertificationDetailSections on _CertificationDetailContent {
           tooltip: context.l10n.certifications_detail_tooltip_moreOptions,
           onSelected: (value) {
             if (value == 'delete') _requestDelete(context, ref);
+            if (value == 'archive') _requestArchive(context, ref);
           },
-          itemBuilder: (context) => [
+          itemBuilder: (context) => logbookMenuEntries([
             changeLogHistoryMenuItem(
               context,
               rootTable: 'certifications',
               rootId: certification.id,
             ),
-            // Delete is a whole-record operation, under the lock.
+            // Archive and Delete are whole-record operations, under the lock.
             ...recordOperationMenuCaption<String>(context, host.editController),
+            // Keeps the card as a record that no longer warns (issue #5601).
+            PopupMenuItem(
+              value: 'archive',
+              enabled: recordOperationsAvailable(host.editController),
+              child: Row(
+                children: [
+                  Icon(
+                    stored.isArchived
+                        ? Icons.unarchive_outlined
+                        : Icons.inventory_2_outlined,
+                    size: compact ? 20 : null,
+                  ),
+                  const SizedBox(width: Spacing.s8),
+                  Text(
+                    stored.isArchived
+                        ? context.l10n.certifications_detail_action_restore
+                        : context.l10n.certifications_detail_action_archive,
+                  ),
+                ],
+              ),
+            ),
             PopupMenuItem(
               value: 'delete',
               enabled: recordOperationsAvailable(host.editController),
@@ -39,7 +61,7 @@ extension _CertificationDetailSections on _CertificationDetailContent {
                 ],
               ),
             ),
-          ],
+          ]),
         );
 
   Widget _buildCourseSection(BuildContext context, WidgetRef ref) {
@@ -54,6 +76,13 @@ extension _CertificationDetailSections on _CertificationDetailContent {
         }
 
         final colorScheme = Theme.of(context).colorScheme;
+        final courseStatus = course.isCompleted
+            ? context.l10n.certifications_detail_courseCompleted
+            : course.isUndated
+            ? context.l10n.trips_list_undatedSection
+            : course.isUpcomingOn(ref.watch(courseTodayProvider))
+            ? context.l10n.courses_status_upcoming
+            : context.l10n.certifications_detail_courseInProgress;
 
         return Column(
           children: [
@@ -98,7 +127,7 @@ extension _CertificationDetailSections on _CertificationDetailContent {
                           style: Theme.of(context).textTheme.bodyLarge,
                         ),
                         subtitle: Text(
-                          '${context.certificationCatalog.agency(course.agency).localizedName(context.l10n)} - ${course.isCompleted ? context.l10n.certifications_detail_courseCompleted : context.l10n.certifications_detail_courseInProgress}',
+                          '${context.certificationCatalog.agency(course.agency).localizedName(context.l10n)} - $courseStatus',
                           style: Theme.of(context).textTheme.bodySmall
                               ?.copyWith(color: colorScheme.onSurfaceVariant),
                         ),
@@ -131,5 +160,28 @@ extension _CertificationDetailSections on _CertificationDetailContent {
       loading: () => const SizedBox.shrink(),
       error: (error, stack) => const SizedBox.shrink(),
     );
+  }
+
+  /// Archive or restore, through the sitting like Delete (issue #5601).
+  void _requestArchive(BuildContext context, WidgetRef ref) {
+    recordOperationRunnerOf(
+      host.editController,
+      record: 'certification ${certification.id}',
+    )(() => _handleArchive(context, ref));
+  }
+
+  /// Flips the stored card's archived flag and says so; always true, as
+  /// nothing is asked.
+  Future<bool> _handleArchive(BuildContext context, WidgetRef ref) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final archive = !stored.isArchived;
+    final done = archive
+        ? context.l10n.certifications_detail_snackBar_archived
+        : context.l10n.certifications_detail_snackBar_restored;
+    await ref
+        .read(certificationListNotifierProvider.notifier)
+        .setArchived(stored.id, archived: archive);
+    messenger.showSnackBar(SnackBar(content: Text(done)));
+    return true;
   }
 }

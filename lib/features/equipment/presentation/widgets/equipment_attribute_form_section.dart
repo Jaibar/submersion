@@ -4,6 +4,7 @@ import 'package:submersion/core/constants/enums.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
 import 'package:submersion/features/equipment/domain/catalogue/gear_value_estimate.dart';
 import 'package:submersion/features/equipment/domain/constants/equipment_attribute_catalog.dart';
+import 'package:submersion/features/equipment/domain/constants/equipment_attribute_dependency.dart';
 import 'package:submersion/features/equipment/domain/constants/focal_length.dart';
 import 'package:submersion/features/equipment/domain/entities/equipment_attribute.dart';
 import 'package:submersion/features/equipment/figure/domain/figure_inputs.dart';
@@ -45,6 +46,10 @@ class EquipmentAttributeFormSection extends StatelessWidget {
   /// Seller field for `retailer` (issue #5140), so the order holds.
   final Map<String, Widget> fieldOverrides;
 
+  /// Fields left out: a regulator set's, which its first stage has (issue
+  /// #5807).
+  final Set<String> hiddenKeys;
+
   const EquipmentAttributeFormSection({
     super.key,
     required this.type,
@@ -57,6 +62,7 @@ class EquipmentAttributeFormSection extends StatelessWidget {
     this.estimatedFrom = const {},
     this.onUseEstimate,
     this.fieldOverrides = const {},
+    this.hiddenKeys = const {},
   });
 
   EquipmentAttribute _base(String key) =>
@@ -64,9 +70,17 @@ class EquipmentAttributeFormSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final defs = EquipmentAttributeCatalog.attributesFor(
-      type,
-    ).where((d) => d.group == group).toList();
+    // A field that depends on another, such as the DIN thread on a DIN
+    // connection (issue #5808), follows the values being edited: switching
+    // away hides it, switching back shows the value still held.
+    final defs = EquipmentAttributeCatalog.attributesFor(type)
+        .where(
+          (d) =>
+              d.group == group &&
+              !hiddenKeys.contains(d.key) &&
+              attributeDependencyMet(d, (k) => values[k]?.valueText),
+        )
+        .toList();
     // The spots this item can be moved to on the figure, from the values
     // being edited: a computer's mount, say, decides whether there is a
     // choice at all (issue #4493).
@@ -271,9 +285,14 @@ class EquipmentAttributeFormSection extends StatelessWidget {
         );
 
       case AttributeKind.choice:
+        // A stored value this type does not list (an SPG's `naked` mount
+        // kept through a change to a computer, issue #1808, or an imported
+        // word) shows as no value: the dropdown asserts on a value it has
+        // no item for.
+        final chosen = current?.valueText;
         return DropdownButtonFormField<String?>(
           key: fieldKey,
-          initialValue: current?.valueText,
+          initialValue: def.choiceKeys.contains(chosen) ? chosen : null,
           decoration: InputDecoration(labelText: label),
           items: [
             DropdownMenuItem<String?>(
@@ -320,26 +339,27 @@ class EquipmentAttributeFormSection extends StatelessWidget {
       case AttributeKind.date:
         final date = current?.valueNum == null
             ? null
-            : DateTime.fromMillisecondsSinceEpoch(current!.valueNum!.toInt());
+            : def.dateOfNumber(current!.valueNum!);
         return InkWell(
           key: fieldKey,
           onTap: () async {
-            // Catalog date attributes (last visual inspection / hydro test)
-            // record past events, so cap at today. Clamp initialDate too: a
-            // stored future date would otherwise trip showDatePicker's
-            // initialDate <= lastDate assertion.
+            // Most catalog dates (last visual inspection / hydro test) record
+            // past events, so cap at today; an expiry is ahead. Clamp
+            // initialDate too: a stored date past the cap would otherwise
+            // trip showDatePicker's initialDate <= lastDate assertion.
             final now = DateTime.now();
+            final last = def.allowsFutureDate ? DateTime(now.year + 30) : now;
             final picked = await showAppDatePicker(
               context: context,
-              initialDate: (date == null || date.isAfter(now)) ? now : date,
+              initialDate: date == null
+                  ? now
+                  : (date.isAfter(last) ? last : date),
               firstDate: DateTime(1970),
-              lastDate: now,
+              lastDate: last,
             );
             if (picked != null) {
               onChanged(
-                _base(
-                  def.key,
-                ).copyWith(valueNum: picked.millisecondsSinceEpoch.toDouble()),
+                _base(def.key).copyWith(valueNum: def.numberOfDate(picked)),
               );
             }
           },

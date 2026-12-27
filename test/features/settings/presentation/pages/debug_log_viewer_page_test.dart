@@ -6,9 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:submersion/core/models/log_entry.dart';
 import 'package:submersion/core/providers/provider.dart';
+import 'package:submersion/core/services/export/shared/file_export_utils.dart';
 import 'package:submersion/core/services/log_file_service.dart';
 import 'package:submersion/core/services/logger_service.dart';
 import 'package:submersion/features/media/presentation/providers/media_health_providers.dart';
@@ -19,6 +23,21 @@ import 'package:submersion/features/settings/presentation/providers/settings_pro
 import 'package:submersion/features/settings/presentation/widgets/log_entry_tile.dart';
 import 'package:submersion/features/settings/presentation/widgets/log_filter_bar.dart';
 import 'package:submersion/l10n/arb/app_localizations.dart';
+
+import '../../../../helpers/fake_path_provider.dart';
+import '../../../../helpers/global_test_defaults.dart';
+import '../../../../helpers/mock_file_picker_platform.dart';
+import '../../../../helpers/pump_until.dart';
+
+/// shareLogFile writes its export copy to the temporary directory.
+class _FakePathProvider extends PathProviderPlatform
+    with MockPlatformInterfaceMixin {
+  _FakePathProvider(this.temporaryPath);
+  final String temporaryPath;
+
+  @override
+  Future<String?> getTemporaryPath() async => temporaryPath;
+}
 
 void main() {
   // The stamp's month names are formatted by intl against the process-global
@@ -330,6 +349,54 @@ void main() {
       expect(find.text('Clear Logs'), findsOneWidget);
     });
 
+    group('detail-off notice (#5462)', () {
+      const notice =
+          'Only warnings, errors, and backup and media activity are kept. '
+          'Turn on debug mode to keep everything from now on.';
+
+      testWidgets('says what the log keeps while debug mode is off', (
+        tester,
+      ) async {
+        SharedPreferences.setMockInitialValues({});
+        prefs = await SharedPreferences.getInstance();
+
+        await tester.pumpWidget(buildTestWidget());
+        await tester.pumpAndSettle();
+
+        expect(find.text(notice), findsOneWidget);
+        expect(find.text('Turn on'), findsOneWidget);
+      });
+
+      testWidgets('Turn on enables debug mode and hides the notice', (
+        tester,
+      ) async {
+        SharedPreferences.setMockInitialValues({});
+        prefs = await SharedPreferences.getInstance();
+        // enable() attaches this test's file to the static logger; detach it
+        // so later tests do not write into a deleted directory.
+        addTearDown(() {
+          LoggerService.setFileService(null);
+          LoggerService.setMinimumFileLevel(LogLevel.debug);
+        });
+
+        await tester.pumpWidget(buildTestWidget());
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Turn on'));
+        await tester.pumpAndSettle();
+
+        expect(prefs.getBool('debug_mode_enabled'), isTrue);
+        expect(LoggerService.minimumFileLevel, LogLevel.debug);
+        expect(find.text(notice), findsNothing);
+      });
+
+      testWidgets('is absent while debug mode is on', (tester) async {
+        await tester.pumpWidget(buildTestWidget());
+        await tester.pumpAndSettle();
+
+        expect(find.text(notice), findsNothing);
+      });
+    });
+
     testWidgets('shows error message when loading fails', (tester) async {
       await tester.pumpWidget(
         ProviderScope(
@@ -458,6 +525,85 @@ void main() {
 
       // Page should still be visible
       expect(find.text('Debug Logs'), findsOneWidget);
+    });
+
+    /// Issue #3606: share_plus takes no files on Linux, so Share saves.
+    group('Share where the share sheet takes no files', () {
+      late Directory target;
+      late MockFilePickerPlatform picker;
+      late FilePickerPlatform originalPicker;
+
+      setUp(() async {
+        target = Directory(p.join(tempDir.path, 'to'))..createSync();
+        final shareTemp = Directory(p.join(tempDir.path, 'tmp'))..createSync();
+        useFakePathProvider(_FakePathProvider(shareTemp.path));
+        originalPicker = FilePickerPlatform.instance;
+        picker = MockFilePickerPlatform();
+        FilePickerPlatform.instance = picker;
+        debugCanShareFiles = false;
+        PackageInfo.setMockInitialValues(
+          appName: 'Submersion',
+          packageName: 'app.submersion',
+          version: '1.7.6',
+          buildNumber: '123',
+          buildSignature: '',
+        );
+        await service.writeLine('[2026-03-27T10:00:00.000] [APP] [INFO] hi');
+      });
+      tearDown(() {
+        applyGlobalTestDefaults();
+        FilePickerPlatform.instance = originalPicker;
+      });
+
+      Future<void> tapShare(
+        WidgetTester tester, {
+        required bool Function() done,
+      }) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              logFileServiceProvider.overrideWithValue(service),
+              mediaReportBuilderProvider.overrideWithValue(() async => null),
+              sharedPreferencesProvider.overrideWithValue(prefs),
+              // The page's own read is real IO, which fakeAsync never ends.
+              logEntriesProvider.overrideWith((ref) async => const []),
+            ],
+            child: const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              locale: Locale('en'),
+              home: DebugLogViewerPage(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Share'));
+        // Saving is real IO, which a loaded CI runner can hold up for
+        // seconds.
+        await pumpUntilRealAsync(tester, done, maxRounds: 1000);
+        await tester.pumpAndSettle();
+      }
+
+      bool snackShown() => find.byType(SnackBar).evaluate().isNotEmpty;
+
+      testWidgets('says the logs were saved', (tester) async {
+        picker.directoryPathResult = target.path;
+        await tapShare(tester, done: snackShown);
+        expect(find.text('Saved'), findsOneWidget);
+        expect(target.listSync(), hasLength(1));
+      });
+
+      testWidgets('says nothing when the picker is cancelled', (tester) async {
+        await tapShare(tester, done: () => picker.directoryPicks > 0);
+        expect(picker.directoryPicks, 1);
+        expect(find.byType(SnackBar), findsNothing);
+      });
+
+      testWidgets('says when the logs could not be saved', (tester) async {
+        picker.directoryPathResult = p.join(tempDir.path, 'missing');
+        await tapShare(tester, done: snackShown);
+        expect(find.textContaining("Couldn't save: "), findsOneWidget);
+      });
     });
 
     testWidgets('save button taps without error when no log file exists', (

@@ -6,7 +6,10 @@ import 'package:submersion/core/database/change_log/change_log_policy.dart';
 import 'package:submersion/core/database/change_log/change_log_rewrites.dart';
 import 'package:submersion/core/database/change_log/change_log_trigger_sql.dart';
 import 'package:submersion/core/database/database.dart';
+import 'package:submersion/core/database/lone_download_source_repair.dart';
+import 'package:submersion/core/database/source_duration_repair.dart';
 import 'package:submersion/core/services/change_log/change_log_scope.dart';
+import 'package:submersion/core/services/database_repair/repair_debt.dart';
 import 'package:submersion/core/services/database_service.dart';
 import 'package:submersion/core/services/logger_service.dart';
 import 'package:submersion/core/services/sync/sync_coordinator.dart';
@@ -16,13 +19,20 @@ import 'package:submersion/core/services/sync/sync_fact_groups.dart';
 import 'package:submersion/features/change_log/data/repositories/change_log_repository.dart';
 import 'package:submersion/features/change_log/data/services/change_log_dependencies.dart';
 import 'package:submersion/features/change_log/data/services/change_log_record_planner.dart';
+import 'package:submersion/features/change_log/data/services/change_log_repair_undo.dart';
+import 'package:submersion/features/change_log/data/services/change_log_revert_checks.dart';
 import 'package:submersion/features/change_log/data/services/change_log_revert_documents.dart';
+import 'package:submersion/features/change_log/data/services/change_log_restored_dive_starts.dart';
+import 'package:submersion/features/change_log/data/services/change_log_restored_starting_switches.dart';
+import 'package:submersion/features/change_log/data/services/change_log_restored_tank_names.dart';
+import 'package:submersion/features/change_log/data/services/change_log_reverted_incidents_shown.dart';
+import 'package:submersion/features/change_log/data/services/change_log_reverted_media.dart';
+import 'package:submersion/features/change_log/data/services/change_log_reverted_reviews.dart';
 import 'package:submersion/features/change_log/data/services/change_log_shared_documents.dart';
 import 'package:submersion/features/change_log/domain/change_log_entities.dart';
 import 'package:submersion/features/change_log/domain/entities/change_log_event.dart';
 import 'package:submersion/features/change_log/domain/entities/change_log_revert_plan.dart';
 import 'package:submersion/features/dive_log/data/repositories/dive_repository_impl.dart';
-import 'package:submersion/features/dive_log/data/repositories/series_id_chunks.dart';
 import 'package:submersion/features/dive_log/data/repositories/trip_cylinder_links.dart';
 import 'package:submersion/features/documents/data/repositories/document_repository.dart';
 import 'package:submersion/features/documents/domain/entities/document.dart';
@@ -97,13 +107,15 @@ class ChangeLogRevertService {
     // Every save to this field in the entry, not just this one: a Revert
     // goes back to what the entry found.
     final events = await _repository.getEvents(event.operationId);
+    final only = changeLogColumnsRevertedWith(event.table, column);
+    bool mine(ChangeLogEvent e) =>
+        e.table == event.table && e.recordId == event.recordId;
     final items = await _planEdits(
       [
         for (final other in events)
-          if (other.table == event.table && other.recordId == event.recordId)
-            other,
+          if (mine(other)) other,
       ],
-      only: column,
+      only: only,
       dependencies: await ChangeLogDependencyIndex.load(_db),
     );
     final operation = await _repository.getOperation(event.operationId);
@@ -113,7 +125,9 @@ class ChangeLogRevertService {
       wholeOperation:
           operation?.eventCount == events.length &&
           events.every((other) => other.action == ChangeLogAction.update) &&
-          netFieldChanges(events).length == 1,
+          netFieldChanges(
+            events,
+          ).every((c) => mine(c.event) && only.contains(c.field.column)),
     );
   }
 
@@ -140,6 +154,7 @@ class ChangeLogRevertService {
     // Noted before the events are read: whatever comes after it was not
     // planned, so the entry is not marked reverted over it.
     final newest = await _repository.newestEventId(operationId);
+    final logNewest = await _repository.logNewestEventId();
     final events = await _repository.getEvents(
       operationId,
       includeMachineRows: true,
@@ -155,6 +170,7 @@ class ChangeLogRevertService {
               events.length ||
           !await _repository.hasOpenEventsOutside(operationId, onlyRoots),
       newestEventId: newest,
+      logNewestEventId: logNewest,
     );
   }
 
@@ -182,88 +198,13 @@ class ChangeLogRevertService {
       dependencies: dependencies,
       restoring: restoring,
     );
-    final paired = await planner.pairReadings(
-      restores,
-      await planner.planRemovals(
+    return _checksWith(dependencies).assemble(
+      restores: restores,
+      edits: edits,
+      removals: await planner.planRemovals(
         events,
         releasing: ChangeLogRecordPlanner.releasedLinks(edits),
       ),
-    );
-    final held = await _holdWithRestores(
-      paired.restores,
-      edits,
-      dependencies: dependencies,
-      restoring: restoring,
-    );
-    return blockSharedDocumentItems(_db, [
-      ...held.restores,
-      ...held.edits,
-      ...paired.removals,
-    ]);
-  }
-
-  /// [restores] and [edits], with what needs a record whose restore is held
-  /// back as changed since held too: a restore that needs that record, as a
-  /// series' lineage row needs its series, an edit to it, or a link to it.
-  /// A revert of only the rest could not write them without it (issue
-  /// #4848).
-  Future<
-    ({List<ChangeLogRevertItem> restores, List<ChangeLogRevertItem> edits})
-  >
-  _holdWithRestores(
-    List<ChangeLogRevertItem> restores,
-    List<ChangeLogRevertItem> edits, {
-    required ChangeLogDependencyIndex dependencies,
-    required Set<String> restoring,
-  }) async {
-    String keyOf(ChangeLogRevertItem item) =>
-        changeLogRecordKey(item.event.table, item.event.recordId);
-    bool holdable(ChangeLogRevertItem item) =>
-        !item.isBlocked && !item.changedSince;
-    final held = {
-      for (final item in restores)
-        if (!item.isBlocked && item.changedSince) keyOf(item),
-    };
-    if (held.isEmpty) return (restores: restores, edits: edits);
-    Future<bool> needsHeld(
-      ChangeLogRevertItem item,
-      Map<String, Object?> row,
-    ) async =>
-        held.contains(keyOf(item)) ||
-        (await dependencies.missingParents(
-          item.event.table,
-          row,
-          restoring.difference(held),
-        )).any(held.contains);
-
-    // Holding a restore can hold another that needs it, so this repeats.
-    var grew = true;
-    while (grew) {
-      grew = false;
-      for (final item in restores) {
-        if (!holdable(item) || held.contains(keyOf(item))) continue;
-        final row = {for (final f in item.event.fields) f.column: f.oldValue};
-        if (!await needsHeld(item, row)) continue;
-        held.add(keyOf(item));
-        grew = true;
-      }
-    }
-    return (
-      restores: [
-        for (final item in restores)
-          if (holdable(item) && held.contains(keyOf(item)))
-            item.copyWith(changedSince: true)
-          else
-            item,
-      ],
-      edits: [
-        for (final item in edits)
-          if (holdable(item) &&
-              await needsHeld(item, {item.column!: item.target}))
-            item.copyWith(changedSince: true)
-          else
-            item,
-      ],
     );
   }
 
@@ -276,6 +217,14 @@ class ChangeLogRevertService {
         rewrittenValues: _rewrittenValues,
       );
 
+  ChangeLogRevertChecks _checksWith(ChangeLogDependencyIndex dependencies) =>
+      ChangeLogRevertChecks(
+        _db,
+        _repository,
+        dependencies,
+        _plannerWith(dependencies),
+      );
+
   /// The column edits among [events], oldest first. Several edits to one
   /// column in an entry count as one: the value goes back to what the first
   /// found, and "changed since" compares with what the last left. A record
@@ -283,14 +232,14 @@ class ChangeLogRevertService {
   /// row, so its edits still apply.
   Future<List<ChangeLogRevertItem>> _planEdits(
     List<ChangeLogEvent> events, {
-    String? only,
+    Set<String>? only,
     required ChangeLogDependencyIndex dependencies,
     Set<String> restoring = const {},
   }) async {
     final items = <ChangeLogRevertItem>[];
     for (final (:event, :field) in netFieldChanges(events)) {
       final column = field.column;
-      if (only != null && column != only) continue;
+      if (only != null && !only.contains(column)) continue;
       final logged = field.newValue;
       // A rung that reshaped the column (v358's ratings, issue #4415) means
       // the value goes back as it reads now, not as it was logged.
@@ -299,6 +248,7 @@ class ChangeLogRevertService {
         event.table,
         column,
         field.oldValue,
+        schemaVersion: event.schemaVersion,
         rewrittenValues: _rewrittenValues,
       );
       final returning = restoring.contains(
@@ -332,12 +282,13 @@ class ChangeLogRevertService {
         event.table,
         column,
         logged,
+        schemaVersion: event.schemaVersion,
         rewrittenValues: _rewrittenValues,
       );
       final current = returning
           ? loggedNow
           : await _repository.liveValue(event.table, event.recordId, column);
-      if (_same(current, target)) continue;
+      if (sameChangeLogValue(current, target)) continue;
       items.add(
         ChangeLogRevertItem(
           event: event,
@@ -347,7 +298,7 @@ class ChangeLogRevertService {
           logged: loggedNow,
           target: target,
           current: current,
-          changedSince: !_same(current, loggedNow),
+          changedSince: !sameChangeLogValue(current, loggedNow),
         ),
       );
     }
@@ -383,48 +334,28 @@ class ChangeLogRevertService {
     return missing.isEmpty ? null : ChangeLogBlock.parentGone;
   }
 
-  bool _same(Object? a, Object? b) =>
-      const DeepCollectionEquality().equals(a, b);
-
   /// Applies [plan] in one transaction, after any running sync, so a revert
   /// cannot interleave with a merge: deleted records return, then edits go
   /// back, then created records go, newest first. A failure rolls everything
   /// back and rethrows.
+  ///
+  /// With [includeChangedSince] false, what changed since is kept. A plan can
+  /// be older than the data, as when a sync it waited for changed a value,
+  /// so that is checked again in the transaction that writes.
   Future<ChangeLogRevertResult> execute(
     ChangeLogRevertPlan plan, {
     bool includeChangedSince = true,
   }) => SyncCoordinator.run(() async {
-    bool applies(ChangeLogRevertItem item) =>
-        !item.isBlocked && (includeChangedSince || !item.changedSince);
-
-    // Skipping a record can leave what it uses in use, and a plan can be
-    // older than the data, so removals are checked again here.
-    final dependencies = await ChangeLogDependencyIndex.load(_db);
-    final removals = await _plannerWith(dependencies).settleRemovals(
-      [
-        for (final item in plan.items)
-          if (item.removesRecord && applies(item)) item,
-      ],
-      releasing: ChangeLogRecordPlanner.releasedLinks(
-        plan.items.where((item) => item.column != null && applies(item)),
-      ),
+    var decided = await _decide(
+      plan.items,
+      includeChangedSince: includeChangedSince,
     );
-    final decided = [
-      for (final item in plan.items)
-        if (!item.removesRecord || !applies(item)) item,
-      ...removals,
-    ];
-    final applying = decided.where(applies).toList();
-    final kept = decided.whereNot(applies).toList();
-    if (applying.isEmpty) {
-      return ChangeLogRevertResult(
-        reverted: 0,
-        kept: kept.length,
-        keptItems: kept,
-      );
-    }
+    if (decided.applying.isEmpty) return _nothingReverted(decided.kept);
+    // The recheck settles what is new in the transaction that writes. A long
+    // backlog is taken here first, in passes that let other work in between.
+    if (!includeChangedSince) await _repository.settleAll();
 
-    final removedDocuments = await _documents.removing(applying);
+    var removedDocuments = const <Document>[];
     final operationId = await ChangeLogScope.run(
       _db,
       source: ChangeLogSource.revert,
@@ -432,6 +363,16 @@ class ChangeLogRevertService {
       lease: kChangeLogLongLease,
       body: () async {
         await _db.transaction(() async {
+          if (!includeChangedSince) {
+            final dependencies = await ChangeLogDependencyIndex.load(_db);
+            decided = await _decide(
+              await _checksWith(dependencies).recheck(plan),
+              includeChangedSince: false,
+            );
+          }
+          final applying = decided.applying;
+          if (applying.isEmpty) return;
+          removedDocuments = await _documents.removing(applying);
           // Records can arrive in any order; a parent that cannot return was
           // blocked when the plan was made.
           await _db.customStatement('PRAGMA defer_foreign_keys = ON');
@@ -446,14 +387,43 @@ class ChangeLogRevertService {
           await _removeRecords([
             for (final item in applying)
               if (item.removesRecord) item.event,
-          ], dependencies);
+          ], decided.dependencies);
+          // Undoing Repair database would otherwise repeat it here.
+          final undoesRepair = await revertsDatabaseRepair(
+            _repository,
+            plan.operationId,
+          );
+          if (!undoesRepair) await _repairRestoredSources(applying);
+          await clearRestoredTankLabels(_db, applying);
+          await removeRestoredStartingSwitches(_db, _sync, applying);
+          // Raw SQL, which Drift's streams do not see.
+          if (!undoesRepair &&
+              await repairRestoredDiveStarts(_db, applying) > 0) {
+            _db.notifyUpdates({TableUpdate.onTable(_db.dives)});
+          }
+          await clearRevertedReviews(_db, _sync, applying);
+          // A record an older build logged returns in the shape it had then;
+          // the data repairs bring it up to date (issue #6053).
+          if (!undoesRepair &&
+              applying.any(
+                (item) =>
+                    item.restoresRecord &&
+                    item.event.schemaVersion < _db.schemaVersion,
+              )) {
+            await RepairDebt.leaveToNextOpen(_db);
+          }
         });
+        final applying = decided.applying;
+        if (applying.isEmpty) return null;
         await _evictTrackGeometryOf(applying);
+        await recordRevertedIncidentsShown(_db, applying);
         await _documents.afterRevert(applying, removedDocuments);
-        await _repairRestoredMedia(applying);
+        await repairRevertedMedia(_db, _media, applying);
         return ChangeLogScope.currentOperationId;
       },
     );
+    final (:applying, :kept, dependencies: _) = decided;
+    if (applying.isEmpty) return _nothingReverted(kept);
     await _finish(plan, applying, kept, operationId);
     return ChangeLogRevertResult(
       reverted: applying.length,
@@ -462,6 +432,48 @@ class ChangeLogRevertService {
       operationId: operationId,
     );
   });
+
+  static ChangeLogRevertResult _nothingReverted(
+    List<ChangeLogRevertItem> kept,
+  ) => ChangeLogRevertResult(reverted: 0, kept: kept.length, keptItems: kept);
+
+  /// Which of [items] go back and which stay. Skipping a record can leave
+  /// what it uses in use, and a plan can be older than the data, so removals
+  /// are checked again here.
+  Future<
+    ({
+      List<ChangeLogRevertItem> applying,
+      List<ChangeLogRevertItem> kept,
+      ChangeLogDependencyIndex dependencies,
+    })
+  >
+  _decide(
+    List<ChangeLogRevertItem> items, {
+    required bool includeChangedSince,
+  }) async {
+    bool applies(ChangeLogRevertItem item) =>
+        !item.isBlocked && (includeChangedSince || !item.changedSince);
+    final dependencies = await ChangeLogDependencyIndex.load(_db);
+    final removals = await _plannerWith(dependencies).settleRemovals(
+      [
+        for (final item in items)
+          if (item.removesRecord && applies(item)) item,
+      ],
+      releasing: ChangeLogRecordPlanner.releasedLinks(
+        items.where((item) => item.column != null && applies(item)),
+      ),
+    );
+    final decided = [
+      for (final item in items)
+        if (!item.removesRecord || !applies(item)) item,
+      ...removals,
+    ];
+    return (
+      applying: decided.where(applies).toList(),
+      kept: decided.whereNot(applies).toList(),
+      dependencies: dependencies,
+    );
+  }
 
   /// Drops the cached lines of the tracks in [applied]. A reverted trim draws
   /// different points, and a restored track's previews still hold the empty
@@ -504,6 +516,7 @@ class ChangeLogRevertService {
             table,
             field.column,
             field.oldValue,
+            schemaVersion: event.schemaVersion,
             rewrittenValues: _rewrittenValues,
           ),
       if (columns.contains('updated_at')) 'updated_at': now,
@@ -555,22 +568,21 @@ class ChangeLogRevertService {
     );
   }
 
-  /// What the delete queued may already have taken the media's blobs, so
-  /// restored rows cannot go on claiming they are uploaded (issue #2718).
-  Future<void> _repairRestoredMedia(List<ChangeLogRevertItem> applied) async {
-    final ids = [
+  /// A source logged before v419 can hold a bottom time as its duration, and
+  /// `duration` is not a rewritten column (issue #5325), so a source put back
+  /// gets the same repairs the rung gave it: its duration first, then the
+  /// lone-download check that reads it.
+  Future<void> _repairRestoredSources(List<ChangeLogRevertItem> applied) async {
+    final diveIds = {
       for (final item in applied)
-        if (item.restoresRecord && item.event.table == 'media')
-          item.event.recordId,
-    ];
-    if (ids.isEmpty) return;
-    final rows = [
-      for (final chunk in seriesIdChunks(ids))
-        ...await (_db.select(
-          _db.media,
-        )..where((media) => media.id.isIn(chunk))).get(),
-    ];
-    await _media.repairRestoredMedia(rows);
+        if (!item.removesRecord &&
+            item.event.table == 'dive_data_sources' &&
+            item.event.root.table == 'dives')
+          item.event.root.id,
+    };
+    if (diveIds.isEmpty) return;
+    await repairSourceBottomTimeDurations(_db, diveIds: diveIds);
+    await repairLoneDownloadSources(_db, diveIds: diveIds);
   }
 
   /// Newest first, so a child goes before its parent. Dives go through

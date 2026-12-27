@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:submersion/core/constants/enums.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/services/sync/sync_coordinator.dart';
+import 'package:submersion/core/view_only/view_only_mode.dart';
 import 'package:submersion/features/equipment/data/repositories/equipment_repository_impl.dart';
 import 'package:submersion/features/equipment/domain/catalogue/equipment_catalogue.dart';
 import 'package:submersion/features/equipment/domain/catalogue/equipment_catalogue_record.dart';
@@ -14,6 +16,7 @@ import 'package:submersion/features/equipment/presentation/providers/equipment_c
 import 'package:submersion/features/equipment/presentation/widgets/gear_manufacturer_card.dart';
 import 'package:submersion/l10n/arb/app_localizations.dart';
 
+import '../../../../helpers/global_test_defaults.dart';
 import '../../../../helpers/mock_providers.dart';
 import '../../../../helpers/test_database.dart';
 
@@ -129,6 +132,57 @@ void main() {
     expect(find.text('Checked Nov 27, 2026'), findsOneWidget);
   });
 
+  testWidgets('a link label wraps rather than being cut (code review)', (
+    tester,
+  ) async {
+    await pump(tester, _linked);
+    expect(tester.widget<Text>(find.text('Product page')).maxLines, isNull);
+  });
+
+  testWidgets('View in catalogue opens the model page (issue #5301)', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 1000);
+    addTearDown(tester.view.reset);
+    final overrides = await getBaseOverrides(
+      settingsNotifier: MockSettingsNotifier(),
+    );
+    final router = GoRouter(
+      routes: [
+        GoRoute(
+          path: '/',
+          builder: (_, _) =>
+              const Scaffold(body: GearManufacturerCard(item: _linked)),
+        ),
+        GoRoute(
+          path: '/equipment/catalogue/:id',
+          builder: (_, state) =>
+              Scaffold(body: Text('MODEL ${state.pathParameters['id']}')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ...overrides,
+          equipmentCatalogueProvider.overrideWith((ref) async => _catalogue),
+        ].cast(),
+        child: MaterialApp.router(
+          routerConfig: router,
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('View in catalogue'));
+    await tester.pumpAndSettle();
+    expect(find.text('MODEL shearwater-perdix-2'), findsOneWidget);
+  });
+
   testWidgets('a row opens its link', (tester) async {
     await pump(tester, _linked);
     await tester.tap(find.text('Manual'));
@@ -193,5 +247,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SnackBar), findsOneWidget);
     expect(find.textContaining('Error:'), findsOneWidget);
+  });
+
+  testWidgets('no Unlink in a view-only browser (issue #4165)', (tester) async {
+    ViewOnlyMode.instance.debugActive = true;
+    addTearDown(applyGlobalTestDefaults);
+    await pump(tester, _linked);
+    expect(find.text('Product page'), findsOneWidget);
+    expect(find.byKey(const ValueKey('gear-manufacturer-menu')), findsNothing);
   });
 }

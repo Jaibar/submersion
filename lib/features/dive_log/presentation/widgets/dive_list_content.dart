@@ -25,7 +25,7 @@ import 'package:submersion/core/services/logger_service.dart';
 import 'package:submersion/core/services/export/pdf/diver_photo_loader.dart';
 import 'package:submersion/core/services/pdf_templates/pdf_date_formatter.dart';
 import 'package:submersion/features/certifications/domain/entities/certification.dart';
-import 'package:submersion/features/dive_log/data/services/derived_metrics_scheduler.dart';
+import 'package:submersion/features/dive_log/presentation/helpers/refresh_after_combine.dart';
 import 'package:submersion/features/dive_log/data/services/dive_bulk_delete_service.dart';
 import 'package:submersion/features/divers/domain/entities/diver.dart';
 import 'package:submersion/features/buddies/presentation/providers/buddy_providers.dart';
@@ -48,8 +48,11 @@ import 'package:submersion/features/species_id/presentation/providers/species_ba
 import 'package:submersion/features/species_id/presentation/widgets/find_species_batch_flow.dart';
 import 'package:submersion/features/trips/presentation/helpers/new_trip_from_selection.dart';
 import 'package:submersion/features/weather/presentation/widgets/fetch_conditions_bulk_action.dart';
+import 'package:submersion/features/weather/presentation/widgets/fetch_conditions_menu_item.dart';
+import 'package:submersion/shared/haptics/app_haptics.dart';
 import 'package:submersion/shared/widgets/export_destination_sheet.dart';
 import 'package:submersion/shared/widgets/list_view_mode_toggle.dart';
+import 'package:submersion/shared/widgets/logbook_menu.dart';
 import 'package:submersion/shared/widgets/master_detail/keyboard_list_navigator.dart';
 import 'package:submersion/shared/widgets/master_detail/list_position_restorer.dart';
 import 'package:submersion/shared/widgets/master_detail/map_view_toggle_button.dart';
@@ -89,7 +92,6 @@ import 'package:submersion/shared/selection/selection_state.dart';
 import 'package:submersion/shared/widgets/app_date_picker.dart';
 import 'package:submersion/shared/widgets/feature_accent.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_list_count_providers.dart';
-import 'package:submersion/features/equipment/data/services/sensor_summary_scheduler.dart';
 import 'package:submersion/shared/models/subtitle_text.dart';
 import 'package:submersion/features/certification_agencies/presentation/providers/certification_catalog_providers.dart';
 import 'package:submersion/features/settings/presentation/providers/list_arrangement_writes.dart';
@@ -804,6 +806,8 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
       _deletedDives = deletedDives;
 
       if (mounted) {
+        // Done, with an Undo: confirmed under the finger (issue #5715).
+        if (deletedDives.dives.isNotEmpty) AppHaptics.of(context).confirm();
         scaffoldMessenger.clearSnackBars();
         scaffoldMessenger.showSnackBar(
           SnackBar(
@@ -904,16 +908,12 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
             try {
               await ref.read(diveMergeServiceProvider).undo(toUndo.snapshot);
               _refreshAfterMerge();
-              // The originals are back and the merged dive is gone; the
-              // condition engine reads their sensor summaries.
-              scheduleSensorSummaryRefresh([
-                ...ids,
-                toUndo.mergedDive.id,
-              ], force: true);
-              scheduleDerivedMetricsRefresh([
-                ...ids,
-                toUndo.mergedDive.id,
-              ], force: true);
+              // The originals are back and the merged dive is gone; their
+              // findings, sensor summaries and metrics are rebuilt.
+              refreshAfterCombine(
+                originalIds: ids,
+                mergedId: toUndo.mergedDive.id,
+              );
               if (mounted) {
                 // The merged dive no longer exists; clear it from the detail
                 // pane and the row highlight if it is still selected.
@@ -1667,6 +1667,12 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
               showDiveNumberingDialog(context);
             } else if (value == 'match_sites') {
               context.push('/dives/match-sites');
+            } else if (value == fetchConditionsMenuValue) {
+              logFailure(
+                fetchConditionsForLogbook(context, ref),
+                _DiveListContentState,
+                'fetch conditions for all dives',
+              );
             } else if (value == 'data_quality') {
               context.push('/dives/quality');
             } else if (value == 'find_species') {
@@ -1688,113 +1694,128 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
           },
           itemBuilder: (context) {
             final currentMode = ref.read(diveListViewModeProvider);
-            return [
-              if (foldSort)
+            return logbookMenuEntries(
+              [
+                if (foldSort)
+                  PopupMenuItem(
+                    value: 'sort',
+                    child: Row(
+                      children: [
+                        const Icon(Icons.sort),
+                        const SizedBox(width: 12),
+                        Text(context.l10n.diveLog_listPage_tooltip_sort),
+                      ],
+                    ),
+                  ),
+                ...selectItemsMenuEntries(
+                  context,
+                  onSelect: _selection.enterExplicit,
+                  offersReading: true,
+                ),
+                ...ListViewModeToggle.menuItems(
+                  context,
+                  currentMode: currentMode,
+                  modes: const [
+                    ListViewMode.detailed,
+                    ListViewMode.compact,
+                    ListViewMode.table,
+                  ],
+                ),
+                const PopupMenuDivider(),
                 PopupMenuItem(
-                  value: 'sort',
+                  value: 'group_trips',
+                  child: _groupingMenuRow(
+                    context,
+                    icon: Icons.card_travel,
+                    label: context.l10n.diveLog_listPage_menuGroupTrips,
+                    // The active state reads as a tinted icon and label, matching the
+                    // view-mode entries directly above rather than a checkbox.
+                    isActive: ref.watch(diveListGroupTripsProvider),
+                  ),
+                ),
+                if (ref.watch(diveListGroupingEnabledProvider)) ...[
+                  PopupMenuItem(
+                    value: 'expand_all_trips',
+                    child: _groupingMenuRow(
+                      context,
+                      icon: Icons.unfold_more,
+                      label: context.l10n.diveLog_listPage_menuExpandAllTrips,
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'collapse_all_trips',
+                    child: _groupingMenuRow(
+                      context,
+                      icon: Icons.unfold_less,
+                      label: context.l10n.diveLog_listPage_menuCollapseAllTrips,
+                    ),
+                  ),
+                ],
+                const PopupMenuDivider(),
+                PopupMenuItem(
+                  value: 'numbering',
                   child: Row(
                     children: [
-                      const Icon(Icons.sort),
+                      const Icon(Icons.format_list_numbered),
                       const SizedBox(width: 12),
-                      Text(context.l10n.diveLog_listPage_tooltip_sort),
+                      Text(context.l10n.diveLog_listPage_menuDiveNumbering),
                     ],
                   ),
                 ),
-              ...selectItemsMenuEntries(
-                context,
-                onSelect: _selection.enterExplicit,
-              ),
-              ...ListViewModeToggle.menuItems(
-                context,
-                currentMode: currentMode,
-                modes: const [
-                  ListViewMode.detailed,
-                  ListViewMode.compact,
-                  ListViewMode.table,
-                ],
-              ),
-              const PopupMenuDivider(),
-              PopupMenuItem(
-                value: 'group_trips',
-                child: _groupingMenuRow(
+                PopupMenuItem(
+                  value: 'match_sites',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.add_location_alt_outlined),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Text(
+                          context.l10n.diveLog_listPage_menuMatchSites,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                fetchConditionsMenuItem(context),
+                PopupMenuItem(
+                  value: 'data_quality',
+                  child: Row(
+                    children: [
+                      const Icon(Icons.rule),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Text(context.l10n.dataQuality_badge_tooltip),
+                      ),
+                      Builder(
+                        builder: (context) {
+                          final count =
+                              ref
+                                  .watch(openQualityFindingsCountProvider)
+                                  .value ??
+                              0;
+                          if (count == 0) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Badge(label: Text('$count')),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                ?findSpeciesInLogbookMenuItem(
                   context,
-                  icon: Icons.card_travel,
-                  label: context.l10n.diveLog_listPage_menuGroupTrips,
-                  // The active state reads as a tinted icon and label, matching the
-                  // view-mode entries directly above rather than a checkbox.
-                  isActive: ref.watch(diveListGroupTripsProvider),
-                ),
-              ),
-              if (ref.watch(diveListGroupingEnabledProvider)) ...[
-                PopupMenuItem(
-                  value: 'expand_all_trips',
-                  child: _groupingMenuRow(
-                    context,
-                    icon: Icons.unfold_more,
-                    label: context.l10n.diveLog_listPage_menuExpandAllTrips,
-                  ),
-                ),
-                PopupMenuItem(
-                  value: 'collapse_all_trips',
-                  child: _groupingMenuRow(
-                    context,
-                    icon: Icons.unfold_less,
-                    label: context.l10n.diveLog_listPage_menuCollapseAllTrips,
-                  ),
+                  available: ref.read(speciesBatchAvailableProvider),
                 ),
               ],
-              const PopupMenuDivider(),
-              PopupMenuItem(
-                value: 'numbering',
-                child: Row(
-                  children: [
-                    const Icon(Icons.format_list_numbered),
-                    const SizedBox(width: 12),
-                    Text(context.l10n.diveLog_listPage_menuDiveNumbering),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'match_sites',
-                child: Row(
-                  children: [
-                    const Icon(Icons.add_location_alt_outlined),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: Text(context.l10n.diveLog_listPage_menuMatchSites),
-                    ),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'data_quality',
-                child: Row(
-                  children: [
-                    const Icon(Icons.rule),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: Text(context.l10n.dataQuality_badge_tooltip),
-                    ),
-                    Builder(
-                      builder: (context) {
-                        final count =
-                            ref.watch(openQualityFindingsCountProvider).value ??
-                            0;
-                        if (count == 0) return const SizedBox.shrink();
-                        return Padding(
-                          padding: const EdgeInsets.only(left: 8),
-                          child: Badge(label: Text('$count')),
-                        );
-                      },
-                    ),
-                  ],
-                ),
-              ),
-              ?findSpeciesInLogbookMenuItem(
-                context,
-                available: ref.read(speciesBatchAvailableProvider),
-              ),
-            ];
+              changing: const {
+                'numbering',
+                'match_sites',
+                'data_quality',
+                'find_species',
+                fetchConditionsMenuValue,
+              },
+            );
           },
         ),
       ],
@@ -1869,6 +1890,12 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
                     showDiveNumberingDialog(context);
                   } else if (value == 'match_sites') {
                     context.push('/dives/match-sites');
+                  } else if (value == fetchConditionsMenuValue) {
+                    logFailure(
+                      fetchConditionsForLogbook(context, ref),
+                      _DiveListContentState,
+                      'fetch conditions for all dives',
+                    );
                   } else if (value == 'data_quality') {
                     context.push('/dives/quality');
                   } else if (value == 'find_species') {
@@ -1894,122 +1921,141 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
                 },
                 itemBuilder: (context) {
                   final currentMode = ref.read(diveListViewModeProvider);
-                  return [
-                    if (foldSort)
+                  return logbookMenuEntries(
+                    [
+                      if (foldSort)
+                        PopupMenuItem(
+                          value: 'sort',
+                          child: Row(
+                            children: [
+                              const Icon(Icons.sort, size: 20),
+                              const SizedBox(width: 12),
+                              Text(context.l10n.diveLog_listPage_tooltip_sort),
+                            ],
+                          ),
+                        ),
+                      ...selectItemsMenuEntries(
+                        context,
+                        onSelect: _selection.enterExplicit,
+                        offersReading: true,
+                      ),
+                      ...ListViewModeToggle.menuItems(
+                        context,
+                        currentMode: currentMode,
+                        modes: const [
+                          ListViewMode.detailed,
+                          ListViewMode.compact,
+                          ListViewMode.table,
+                        ],
+                      ),
+                      const PopupMenuDivider(),
                       PopupMenuItem(
-                        value: 'sort',
+                        value: 'group_trips',
+                        child: _groupingMenuRow(
+                          context,
+                          icon: Icons.card_travel,
+                          label: context.l10n.diveLog_listPage_menuGroupTrips,
+                          // The active state reads as a tinted icon and label,
+                          // matching the view-mode entries directly above
+                          // rather than a checkbox.
+                          isActive: ref.watch(diveListGroupTripsProvider),
+                        ),
+                      ),
+                      if (ref.watch(diveListGroupingEnabledProvider)) ...[
+                        PopupMenuItem(
+                          value: 'expand_all_trips',
+                          child: _groupingMenuRow(
+                            context,
+                            icon: Icons.unfold_more,
+                            label: context
+                                .l10n
+                                .diveLog_listPage_menuExpandAllTrips,
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'collapse_all_trips',
+                          child: _groupingMenuRow(
+                            context,
+                            icon: Icons.unfold_less,
+                            label: context
+                                .l10n
+                                .diveLog_listPage_menuCollapseAllTrips,
+                          ),
+                        ),
+                      ],
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: 'numbering',
                         child: Row(
                           children: [
-                            const Icon(Icons.sort, size: 20),
+                            const Icon(Icons.format_list_numbered, size: 20),
                             const SizedBox(width: 12),
-                            Text(context.l10n.diveLog_listPage_tooltip_sort),
+                            Text(
+                              context.l10n.diveLog_listPage_menuDiveNumbering,
+                            ),
                           ],
                         ),
                       ),
-                    ...selectItemsMenuEntries(
-                      context,
-                      onSelect: _selection.enterExplicit,
-                    ),
-                    ...ListViewModeToggle.menuItems(
-                      context,
-                      currentMode: currentMode,
-                      modes: const [
-                        ListViewMode.detailed,
-                        ListViewMode.compact,
-                        ListViewMode.table,
-                      ],
-                    ),
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: 'group_trips',
-                      child: _groupingMenuRow(
+                      PopupMenuItem(
+                        value: 'match_sites',
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.add_location_alt_outlined,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 12),
+                            Flexible(
+                              child: Text(
+                                context.l10n.diveLog_listPage_menuMatchSites,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      fetchConditionsMenuItem(context, iconSize: 20),
+                      PopupMenuItem(
+                        value: 'data_quality',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.rule, size: 20),
+                            const SizedBox(width: 12),
+                            Flexible(
+                              child: Text(
+                                context.l10n.dataQuality_badge_tooltip,
+                              ),
+                            ),
+                            Builder(
+                              builder: (context) {
+                                final count =
+                                    ref
+                                        .watch(openQualityFindingsCountProvider)
+                                        .value ??
+                                    0;
+                                if (count == 0) return const SizedBox.shrink();
+                                return Padding(
+                                  padding: const EdgeInsets.only(left: 8),
+                                  child: Badge(label: Text('$count')),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                      ?findSpeciesInLogbookMenuItem(
                         context,
-                        icon: Icons.card_travel,
-                        label: context.l10n.diveLog_listPage_menuGroupTrips,
-                        // The active state reads as a tinted icon and label,
-                        // matching the view-mode entries directly above
-                        // rather than a checkbox.
-                        isActive: ref.watch(diveListGroupTripsProvider),
-                      ),
-                    ),
-                    if (ref.watch(diveListGroupingEnabledProvider)) ...[
-                      PopupMenuItem(
-                        value: 'expand_all_trips',
-                        child: _groupingMenuRow(
-                          context,
-                          icon: Icons.unfold_more,
-                          label:
-                              context.l10n.diveLog_listPage_menuExpandAllTrips,
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: 'collapse_all_trips',
-                        child: _groupingMenuRow(
-                          context,
-                          icon: Icons.unfold_less,
-                          label: context
-                              .l10n
-                              .diveLog_listPage_menuCollapseAllTrips,
-                        ),
+                        available: ref.read(speciesBatchAvailableProvider),
+                        iconSize: 20,
                       ),
                     ],
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: 'numbering',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.format_list_numbered, size: 20),
-                          const SizedBox(width: 12),
-                          Text(context.l10n.diveLog_listPage_menuDiveNumbering),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'match_sites',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.add_location_alt_outlined, size: 20),
-                          const SizedBox(width: 12),
-                          Flexible(
-                            child: Text(
-                              context.l10n.diveLog_listPage_menuMatchSites,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    PopupMenuItem(
-                      value: 'data_quality',
-                      child: Row(
-                        children: [
-                          const Icon(Icons.rule, size: 20),
-                          const SizedBox(width: 12),
-                          Flexible(
-                            child: Text(context.l10n.dataQuality_badge_tooltip),
-                          ),
-                          Builder(
-                            builder: (context) {
-                              final count =
-                                  ref
-                                      .watch(openQualityFindingsCountProvider)
-                                      .value ??
-                                  0;
-                              if (count == 0) return const SizedBox.shrink();
-                              return Padding(
-                                padding: const EdgeInsets.only(left: 8),
-                                child: Badge(label: Text('$count')),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                    ),
-                    ?findSpeciesInLogbookMenuItem(
-                      context,
-                      available: ref.read(speciesBatchAvailableProvider),
-                      iconSize: 20,
-                    ),
-                  ];
+                    changing: const {
+                      'numbering',
+                      'match_sites',
+                      'data_quality',
+                      'find_species',
+                      fetchConditionsMenuValue,
+                    },
+                  );
                 },
               ),
             ],
@@ -2038,6 +2084,7 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
       ),
       BulkAction(
         id: 'compare3d',
+        changesData: false,
         icon: Icons.view_in_ar,
         label: context.l10n.diveLog_selection_tooltip_compare3d,
         minCount: 2,
@@ -2045,6 +2092,7 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
       ),
       BulkAction(
         id: 'export',
+        changesData: false,
         icon: Icons.upload,
         label: context.l10n.diveLog_selection_tooltip_export,
         onInvoke: _showExportDialog,
@@ -2057,6 +2105,7 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
       ),
       BulkAction(
         id: 'date_range',
+        changesData: false,
         // Builds the selection instead of acting on it, so it is the one
         // action that must leave the mode standing.
         exitsSelectionOnComplete: false,
@@ -2339,6 +2388,7 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
     );
     final diveTypeListVisibilityPredicate =
         watchDiveTypeListVisibilityPredicate(ref);
+    final diveTypeIdOrder = watchDiveTypeIdOrder(ref);
 
     // Load full Dive objects when the active card shows a field DiveSummary
     // does not carry. A compact slot can name any field too (#3229).
@@ -2406,6 +2456,7 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
         diveTypeLabelResolver: diveTypeLabelResolver,
         diveTypeShortLabelResolver: diveTypeShortLabelResolver,
         diveTypeListVisibilityPredicate: diveTypeListVisibilityPredicate,
+        diveTypeIdOrder: diveTypeIdOrder,
         fullDive: fullDiveLookup[dive.id],
         // The flat index, not a position within the section: the badge
         // numbers dives by their place in the whole list.
@@ -2431,7 +2482,11 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
     }
 
     return RefreshIndicator(
-      onRefresh: () => ref.read(paginatedDiveListProvider.notifier).refresh(),
+      // Every loaded page, not refresh()'s first one alone: the selection is
+      // pruned to the rows that come back, so that would uncheck the rest.
+      onRefresh: AppHaptics.of(context).refreshing(
+        () => ref.read(paginatedDiveListProvider.notifier).reloadLoadedPages(),
+      ),
       child: Column(
         children: [
           Expanded(
@@ -2488,6 +2543,8 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
                     widget.selectedId ?? ref.watch(highlightedDiveIdProvider),
                 child: CustomScrollView(
                   controller: _scrollController,
+                  // Lets rows that all fit still be pulled to refresh.
+                  physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     if (ref.watch(diveListGroupingPausedBySortProvider))
                       SliverToBoxAdapter(
@@ -2823,7 +2880,7 @@ class _DiveListContentState extends ConsumerState<DiveListContent> {
           ),
           // Hidden beside an open form: it reads as the form's submit button
           // but only reopens the create form (issue #3192).
-          if (!MasterDetailFormScope.isFormOpenOf(context)) ...[
+          if (!MasterDetailFormScope.hidesCreateOf(context)) ...[
             const SizedBox(height: 24),
             FilledButton.icon(
               onPressed: () => showAddDiveBottomSheet(

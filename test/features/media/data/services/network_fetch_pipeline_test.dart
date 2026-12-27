@@ -10,6 +10,8 @@ import 'package:submersion/features/media/data/parsers/manifest_entry.dart';
 import 'package:submersion/features/media/data/services/network_fetch_pipeline.dart';
 import 'package:submersion/features/media/data/services/url_metadata_extractor.dart';
 
+import '../../../../helpers/media_owner_test_helpers.dart';
+
 /// Stub `UrlMetadataExtractor` that lets each test script per-call results
 /// (success / failure) and per-call gating (block/release) so the test can
 /// drive the pipeline's bounded-concurrency and per-host throttle behaviour
@@ -305,8 +307,8 @@ void main() {
 
       final row = await rowOf(ids.single);
       expect(row.sourceType, 'networkUrl');
-      expect(row.diveId, 'd1');
-      expect(row.siteId, isNull);
+      expect(await mediaOwner(db, row.id, 'dive_id'), 'd1');
+      expect(await mediaOwner(db, row.id, 'site_id'), isNull);
       expect(row.url, url);
       expect(row.width, 1024);
       expect(row.height, 768);
@@ -332,11 +334,42 @@ void main() {
       ], subscriptionId: null);
 
       final row = await rowOf(ids.single);
-      expect(row.diveId, isNull);
-      expect(row.siteId, isNull);
-      expect(row.equipmentId, isNull);
+      expect(await mediaOwner(db, row.id, 'dive_id'), isNull);
+      expect(await mediaOwner(db, row.id, 'site_id'), isNull);
+      expect(await mediaOwner(db, row.id, 'equipment_id'), isNull);
       expect(row.retainInLibrary, isTrue);
     });
+
+    test(
+      'a URL resolved for a dive center target is inserted on the center',
+      () async {
+        await db
+            .into(db.diveCenters)
+            .insert(
+              DiveCentersCompanion.insert(
+                id: 'c1',
+                name: 'Reef Divers',
+                createdAt: 0,
+                updatedAt: 0,
+              ),
+            );
+        const url = 'https://example.com/shop.jpg';
+        final pipeline = NetworkFetchPipeline(
+          db: db,
+          extractor: _StubExtractor(results: {url: _ok(url)}),
+        );
+        final resolved = await pipeline.resolve([Uri.parse(url)]);
+
+        final ids = await pipeline.insertResolved([
+          NetworkInsertRequest(media: resolved.single, diveCenterId: 'c1'),
+        ], subscriptionId: null);
+
+        final row = await rowOf(ids.single);
+        expect(await mediaOwner(db, row.id, 'dive_center_id'), 'c1');
+        expect(await mediaOwner(db, row.id, 'dive_id'), isNull);
+        expect(row.url, url);
+      },
+    );
 
     test('a manifest entry stores its original file name', () async {
       await insertDiveRow('d1');
@@ -412,8 +445,8 @@ void main() {
       ]);
 
       final row = await rowOf(ids.single);
-      expect(row.siteId, 'site-1');
-      expect(row.diveId, isNull);
+      expect(await mediaOwner(db, row.id, 'site_id'), 'site-1');
+      expect(await mediaOwner(db, row.id, 'dive_id'), isNull);
     });
 
     test('a failed fetch writes an orphaned row with diagnostics', () async {
@@ -434,7 +467,7 @@ void main() {
       final row = await rowOf(ids.single);
       expect(row.isOrphaned, isTrue);
       expect(row.lastVerifiedAt, isNull);
-      expect(row.diveId, 'd1');
+      expect(await mediaOwner(db, row.id, 'dive_id'), 'd1');
       final diag = await (db.select(
         db.mediaFetchDiagnostics,
       )..where((t) => t.mediaItemId.equals(ids.single))).getSingle();
@@ -480,7 +513,7 @@ void main() {
       expect(row.takenAt, entry.takenAt!.millisecondsSinceEpoch);
       expect(row.caption, 'San Francisco');
       expect(row.fileType, 'photo');
-      expect(row.diveId, 'd1');
+      expect(await mediaOwner(db, row.id, 'dive_id'), 'd1');
       expect(row.lastVerifiedAt, isNotNull);
     });
 

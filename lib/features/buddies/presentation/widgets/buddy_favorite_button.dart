@@ -1,45 +1,66 @@
 import 'package:flutter/material.dart';
 
+import 'package:submersion/core/providers/provider.dart';
+import 'package:submersion/core/view_only/view_only_mode.dart';
+import 'package:submersion/features/buddies/presentation/providers/buddy_providers.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
+import 'package:submersion/shared/widgets/favorite_tap.dart';
 
-/// The favourite star shown on every buddy surface: the list tiles, the
-/// detail page and the "Add buddy" picker sheet (issues #1336, #638). It
-/// shows whether the buddy is a favourite and writes nothing on a tap:
-/// buddies edit in place (issue #4527, phase 3), so the favourite is set on
-/// the buddy's page, in its sitting.
-///
-/// [unselectedColor] lets a list row match its own secondary-text tint;
-/// left null, the star inherits the surrounding IconTheme (the app bar's
-/// icon color, for instance). The favorite color is always the theme's
-/// primary color, unlike the unselected one.
-class BuddyFavoriteButton extends StatelessWidget {
+/// The favourite star beside a buddy's name on their page, locked or being
+/// edited (issues #1336, #638, #6081). A tap saves the favourite at once,
+/// without unlocking the buddy (issue #5298): the favourite sorts the
+/// diver's lists and is not part of the record a sitting guards. A sitting
+/// open on the same buddy keeps following it. A quick second tap undoes the
+/// first ([FavoriteTap]). Lists show a `BuddyFavoriteBadge` instead.
+class BuddyFavoriteButton extends ConsumerStatefulWidget {
+  final String buddyId;
   final bool isFavorite;
-  final double iconSize;
-  final Color? unselectedColor;
 
   const BuddyFavoriteButton({
     super.key,
+    required this.buddyId,
     required this.isFavorite,
-    this.iconSize = 24,
-    this.unselectedColor,
   });
 
   @override
+  ConsumerState<BuddyFavoriteButton> createState() =>
+      _BuddyFavoriteButtonState();
+}
+
+class _BuddyFavoriteButtonState extends ConsumerState<BuddyFavoriteButton>
+    with FavoriteTap {
+  @override
+  bool get storedFavorite => widget.isFavorite;
+
+  @override
+  void didUpdateWidget(BuddyFavoriteButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    followStoredFavorite(oldWidget.isFavorite);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Semantics(
-      label: isFavorite ? context.l10n.query_buddies_favorite : null,
-      child: SizedBox.square(
-        dimension: 32,
-        child: Center(
-          child: Icon(
-            isFavorite ? Icons.star : Icons.star_border,
-            size: iconSize,
-            color: isFavorite
-                ? Theme.of(context).colorScheme.primary
-                : unselectedColor,
-          ),
-        ),
+    final l10n = context.l10n;
+    final favorite = shownFavorite(widget.isFavorite);
+    return IconButton(
+      icon: Icon(
+        favorite ? Icons.star : Icons.star_border,
+        color: favorite ? Theme.of(context).colorScheme.primary : null,
       ),
+      tooltip: !offersLogbookChanges
+          ? null
+          : favorite
+          ? l10n.diveLog_detail_tooltip_removeFromFavorites
+          : l10n.diveLog_detail_tooltip_addToFavorites,
+      // A view-only browser shows it and does not change it.
+      onPressed: !offersLogbookChanges
+          ? null
+          : () => tapFavorite(
+              (next) => ref
+                  .read(buddyListNotifierProvider.notifier)
+                  .setFavorite(widget.buddyId, next),
+              BuddyFavoriteButton,
+            ),
     );
   }
 }

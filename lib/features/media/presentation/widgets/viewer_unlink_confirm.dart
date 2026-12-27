@@ -21,7 +21,9 @@ Future<bool> confirmViewerUnlink(
   WidgetRef ref,
   ViewerUnlinkScope scope,
   String mediaId,
+  String? ownerId,
 ) async {
+  final owner = ownerId ?? '';
   final ids = [mediaId];
   // A gear photo has no caption-or-favorite read of its own: as the gear
   // item's Remove does, it asks without the note.
@@ -30,11 +32,21 @@ Future<bool> confirmViewerUnlink(
   try {
     atRisk = await switch (scope) {
       ViewerUnlinkScope.dive =>
-        ref.read(mediaUnlinkServiceProvider).idsWithUserMetadataAtRisk(ids),
+        ref
+            .read(mediaUnlinkServiceProvider)
+            .idsWithUserMetadataAtRisk(ids, diveId: owner),
+      ViewerUnlinkScope.trip =>
+        ref
+            .read(mediaUnlinkServiceProvider)
+            .idsWithUserMetadataAtRiskForTripPhotos(ids, tripId: owner),
       ViewerUnlinkScope.site =>
         ref
             .read(mediaUnlinkServiceProvider)
-            .idsWithUserMetadataAtRiskForSite(ids),
+            .idsWithUserMetadataAtRiskForSite(ids, siteId: owner),
+      ViewerUnlinkScope.diveCenter =>
+        ref
+            .read(mediaUnlinkServiceProvider)
+            .idsWithUserMetadataAtRiskForDiveCenter(ids, centerId: owner),
       _ => ref.read(mediaRepositoryProvider).idsWithUserMetadata(ids),
     };
   } catch (error, stackTrace) {
@@ -67,6 +79,11 @@ Future<bool> _ask(
       l10n.equipment_photos_removeConfirmTitle(1),
       l10n.media_viewer_unlinkConfirmGearBody,
       l10n.equipment_photos_remove,
+    ),
+    ViewerUnlinkScope.diveCenter => (
+      l10n.media_siteMediaSection_unlinkSelectedTitle(1),
+      l10n.media_viewer_unlinkConfirmDiveCenterBody,
+      l10n.media_diveMediaSection_unlinkButton,
     ),
     ViewerUnlinkScope.library => (
       l10n.media_library_unlinkConfirmTitle(1),

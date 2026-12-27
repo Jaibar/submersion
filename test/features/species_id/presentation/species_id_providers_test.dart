@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -29,10 +30,12 @@ import 'package:submersion/features/species_id/data/services/identification_crop
 import 'package:submersion/features/species_id/domain/entities/media_identification.dart';
 import 'package:submersion/features/species_id/domain/entities/naming_level.dart';
 import 'package:submersion/features/species_id/domain/entities/pack_candidate.dart';
+import 'package:submersion/features/species_id/domain/entities/pack_names.dart';
 import 'package:submersion/features/species_id/domain/entities/species_pack_manifest.dart';
 import 'package:submersion/features/species_id/domain/services/vision_engine.dart';
 import 'package:submersion/features/species_id/presentation/providers/species_id_providers.dart';
 
+import '../../../helpers/mock_providers.dart' show MockSettingsNotifier;
 import '../../../helpers/temp_dir.dart';
 import '../data/identification_fixtures.dart';
 import '../domain/manifest_fixture.dart';
@@ -671,26 +674,38 @@ void main() {
         isFalse,
       );
 
-      SharedPreferences.setMockInitialValues({});
-      final prefs = await SharedPreferences.getInstance();
-      final notifier = NamingLevelNotifier(prefs);
+      final saved = <NamingLevel>[];
+      Future<void> save(NamingLevel level) async => saved.add(level);
+      final notifier = NamingLevelNotifier.synced(
+        null,
+        save: save,
+        loaded: () async {},
+      );
+      addTearDown(notifier.dispose);
       expect(notifier.state, NamingLevel.eager);
       expect(notifier.picked, isFalse);
 
       await notifier.setLevel(NamingLevel.balanced);
       expect(notifier.picked, isTrue);
-      expect(prefs.getString(SettingsKeys.marineLifeNamingLevel), 'balanced');
-      final reread = NamingLevelNotifier(prefs);
+      // Stored in the diver's synced settings (issue #5844).
+      expect(saved, [NamingLevel.balanced]);
+      final reread = NamingLevelNotifier.synced(
+        'balanced',
+        save: save,
+        loaded: () async {},
+      );
+      addTearDown(reread.dispose);
       expect(reread.state, NamingLevel.balanced);
       expect(reread.picked, isTrue);
     });
 
     test('an unknown stored id reads as Surer, as picked', () async {
-      SharedPreferences.setMockInitialValues({
-        SettingsKeys.marineLifeNamingLevel: 'reckless',
-      });
-      final prefs = await SharedPreferences.getInstance();
-      final notifier = NamingLevelNotifier(prefs);
+      final notifier = NamingLevelNotifier.synced(
+        'reckless',
+        save: (_) async {},
+        loaded: () async {},
+      );
+      addTearDown(notifier.dispose);
       expect(notifier.state, NamingLevel.surer);
       expect(notifier.picked, isTrue);
     });
@@ -761,4 +776,121 @@ void main() {
     expect(prefs.getBool(SettingsKeys.identifyFishOnOpen), isFalse);
     expect(jsonEncode(stored.read(identifyFishOnOpenProvider)), 'false');
   });
+
+  // Issue #5448: the name a new species gets, read when it is created.
+  group('packCandidateNameNow', () {
+    final refProvider = Provider<Ref>((ref) => ref);
+    const names = PackNames({
+      2: {'de': 'Brauner Chromis'},
+    });
+
+    Future<String> nameIn(String localeTag) async {
+      final container = ProviderContainer(
+        overrides: [
+          settingsProvider.overrideWith(
+            (ref) => MockSettingsNotifier(AppSettings(locale: localeTag)),
+          ),
+          packNamesProvider.overrideWith((ref) async => names),
+        ],
+      );
+      addTearDown(container.dispose);
+      return packCandidateNameNow(container.read(refProvider), chromis);
+    }
+
+    test('is the pack\'s name for the app\'s language', () async {
+      expect(await nameIn('de'), 'Brauner Chromis');
+    });
+
+    test(
+      'is the app\'s own name for a catalogue candidate, as shown',
+      () async {
+        final container = ProviderContainer(
+          overrides: [
+            settingsProvider.overrideWith(
+              (ref) => MockSettingsNotifier(const AppSettings(locale: 'de')),
+            ),
+            packNamesProvider.overrideWith((ref) async => names),
+          ],
+        );
+        addTearDown(container.dispose);
+        expect(
+          await packCandidateNameNow(container.read(refProvider), parrotfish),
+          'Königin-Papageifisch',
+        );
+      },
+    );
+
+    // Review of #5448: on System, the language the screens resolve from
+    // the platform's whole list, not only its first language.
+    test('on System is the first platform language the app has', () async {
+      final dispatcher =
+          TestWidgetsFlutterBinding.ensureInitialized().platformDispatcher;
+      dispatcher.localesTestValue = const [Locale('ko'), Locale('de')];
+      addTearDown(dispatcher.clearLocalesTestValue);
+
+      expect(await nameIn('system'), 'Brauner Chromis');
+    });
+
+    test('is English in English and in a language the app lacks', () async {
+      expect(await nameIn('en'), 'Brown Chromis');
+      expect(await nameIn('xx'), 'Brown Chromis');
+    });
+
+    test('waits for the diver\'s settings, English if they fail', () async {
+      final loaded = Completer<void>();
+      final settings = _SlowSettings(loaded.future);
+      final container = ProviderContainer(
+        overrides: [
+          settingsProvider.overrideWith((ref) => settings),
+          packNamesProvider.overrideWith((ref) async => names),
+        ],
+      );
+      addTearDown(container.dispose);
+      final name = packCandidateNameNow(container.read(refProvider), chromis);
+      await pumpEventQueue();
+      settings.state = settings.state.copyWith(locale: 'de');
+      loaded.complete();
+      expect(await name, 'Brauner Chromis');
+
+      final failed = Completer<void>();
+      final failing = _SlowSettings(failed.future);
+      final other = ProviderContainer(
+        overrides: [
+          settingsProvider.overrideWith((ref) => failing),
+          packNamesProvider.overrideWith((ref) async => names),
+        ],
+      );
+      addTearDown(other.dispose);
+      failing.state = failing.state.copyWith(locale: 'de');
+      final fallback = packCandidateNameNow(other.read(refProvider), chromis);
+      failed.completeError(StateError('read failed'));
+      expect(await fallback, 'Brown Chromis');
+    });
+
+    test('is English when the names cannot be read', () async {
+      final container = ProviderContainer(
+        overrides: [
+          settingsProvider.overrideWith(
+            (ref) => MockSettingsNotifier(const AppSettings(locale: 'de')),
+          ),
+          packNamesProvider.overrideWith((ref) async => throw StateError('x')),
+        ],
+      );
+      addTearDown(container.dispose);
+      expect(
+        await packCandidateNameNow(container.read(refProvider), chromis),
+        'Brown Chromis',
+      );
+    });
+  });
+}
+
+/// Settings whose load lands when [loaded] does.
+class _SlowSettings extends MockSettingsNotifier {
+  _SlowSettings(this.loaded) : super(const AppSettings(locale: 'en'));
+
+  final Future<void> loaded;
+
+  @override
+  Future<void> get settingsLoaded => loaded;
 }

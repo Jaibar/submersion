@@ -6,6 +6,7 @@ import 'package:submersion/features/dive_log/data/repositories/dive_repository_i
 import 'package:submersion/features/divers/domain/entities/diver.dart';
 import 'package:submersion/features/documents/domain/entities/document.dart';
 import 'package:submersion/features/equipment/domain/entities/service_clock_status.dart';
+import 'package:submersion/features/equipment/domain/services/gear_display_names.dart';
 import 'package:submersion/features/equipment/presentation/providers/equipment_providers.dart';
 import 'package:submersion/features/trips/domain/entities/trip.dart';
 
@@ -59,12 +60,17 @@ double serviceFraction(ServiceClockStatus s) {
 class GearServiceBar {
   final String itemId;
   final String itemName;
+
+  /// What tells the item apart from same-named gear (issue #5622), drawn
+  /// on a line of its own under the name.
+  final List<GearMark> marks;
   final ServiceClockStatus status;
   final double fraction;
 
   const GearServiceBar({
     required this.itemId,
     required this.itemName,
+    this.marks = const [],
     required this.status,
     required this.fraction,
   });
@@ -76,6 +82,7 @@ List<GearServiceBar> gearServiceBars(
   int max = 5,
 }) {
   final bars = <GearServiceBar>[];
+  final names = gearDisplayNames(clocks.map((e) => e.item));
   for (final e in clocks) {
     if (e.statuses.isEmpty) continue;
     ServiceClockStatus? worst;
@@ -90,7 +97,8 @@ List<GearServiceBar> gearServiceBars(
     bars.add(
       GearServiceBar(
         itemId: e.item.id,
-        itemName: e.item.name,
+        itemName: names[e.item.id]!.name,
+        marks: names[e.item.id]!.marks,
         status: worst!,
         fraction: worstFraction,
       ),
@@ -118,6 +126,11 @@ class ComingDueItem {
   final String name;
   final DateTime due;
 
+  /// For gear: what tells the item apart from same-named gear, and the
+  /// service type that falls due (issue #5622). Empty and null otherwise.
+  final List<GearMark> marks;
+  final String? serviceKind;
+
   /// A document's type, so one with no title is named by its type. Null
   /// for every other kind.
   final DocumentType? documentType;
@@ -128,6 +141,8 @@ class ComingDueItem {
     required this.name,
     required this.due,
     this.documentType,
+    this.marks = const [],
+    this.serviceKind,
   });
 }
 
@@ -154,6 +169,7 @@ List<ComingDueItem> comingDueItems({
   int max = 5,
 }) {
   final horizon = DateTime(now.year + 1, now.month, now.day);
+  final gearNames = gearDisplayNames(clocks.map((e) => e.item));
   final stale = DateTime(now.year, now.month, now.day - 90);
   final items =
       <ComingDueItem>[
@@ -163,7 +179,9 @@ List<ComingDueItem> comingDueItems({
               ComingDueItem(
                 kind: ComingDueKind.gear,
                 id: e.item.id,
-                name: e.item.name,
+                name: gearNames[e.item.id]!.name,
+                marks: gearNames[e.item.id]!.marks,
+                serviceKind: s.kind.name,
                 due: s.dueDate!,
               ),
         if (insurance?.providerLabel != null && insurance?.expiryDate != null)
@@ -202,12 +220,18 @@ List<ComingDueItem> comingDueItems({
   return unique.length <= max ? unique : unique.sublist(0, max);
 }
 
-/// At most [max] values, evenly spaced through [values], keeping both ends.
-List<double> downsample(List<double> values, int max) {
-  if (values.length <= max || max < 2) return values;
-  final step = (values.length - 1) / (max - 1);
-  return [for (var i = 0; i < max; i++) values[(i * step).round()]];
-}
+/// How many of the newest dives the runtime and depth bars show.
+const int homeRecentDiveCount = 12;
+
+/// How many days the last dive tile's strip covers.
+const int homeRecentDayCount = 30;
+
+/// Dives on each of the [homeRecentDayCount] days ending with [now]'s,
+/// oldest first, from [counts] by local midnight.
+List<int> homeRecentDays(Map<DateTime, int> counts, DateTime now) => [
+  for (var back = homeRecentDayCount - 1; back >= 0; back--)
+    counts[DateTime(now.year, now.month, now.day - back)] ?? 0,
+];
 
 double? averageOf(List<double> values) =>
     values.isEmpty ? null : values.reduce((a, b) => a + b) / values.length;
@@ -221,12 +245,23 @@ class HomeKeyNumbers {
   final int? divesThisYear;
   final int? timeThisYearSeconds;
 
-  /// Dives per month, the last twelve months, for the dives tile's line.
+  /// Dives per month, the last twelve months, for the dives tile's bars.
   final List<double> monthlySeries;
+
+  /// The newest dives' measured runtimes in seconds and maximum depths in
+  /// metres, oldest first, for the time and depth tiles' bars.
+  final List<double> runtimeSeries;
+  final List<double> depthSeries;
+
+  /// Dives per day over the last [homeRecentDayCount] days, oldest first,
+  /// for the last dive tile's strip. Empty when they could not be read.
+  final List<int> recentDays;
 
   final int? daysSinceLastDive;
   final String? lastDiveId;
-  final String? lastDiveSite;
+
+  /// What the last dive goes by: its name, or its site without one.
+  final String? lastDiveTitle;
   final DateTime? lastDiveDate;
   final double? lastDiveMaxDepth;
   final Duration? lastDiveRuntime;
@@ -241,10 +276,10 @@ class HomeKeyNumbers {
   final double? deepestThisYear;
   final double? deepestLastYear;
 
-  /// The dive [deepestThisYear] comes from, and its site (or name), so the
-  /// tile can name it and open it.
+  /// The dive [deepestThisYear] comes from, and what it goes by (its name,
+  /// or its site without one), so the tile can name it and open it.
   final String? deepestDiveId;
-  final String? deepestDiveSite;
+  final String? deepestDiveTitle;
 
   final Trip? nextTrip;
   final int? tripChecklistDone;
@@ -262,9 +297,12 @@ class HomeKeyNumbers {
     this.divesThisYear,
     this.timeThisYearSeconds,
     this.monthlySeries = const [],
+    this.runtimeSeries = const [],
+    this.depthSeries = const [],
+    this.recentDays = const [],
     this.daysSinceLastDive,
     this.lastDiveId,
-    this.lastDiveSite,
+    this.lastDiveTitle,
     this.lastDiveDate,
     this.lastDiveMaxDepth,
     this.lastDiveRuntime,
@@ -275,7 +313,7 @@ class HomeKeyNumbers {
     this.deepestThisYear,
     this.deepestLastYear,
     this.deepestDiveId,
-    this.deepestDiveSite,
+    this.deepestDiveTitle,
     this.nextTrip,
     this.tripChecklistDone,
     this.tripChecklistTotal,
@@ -284,6 +322,26 @@ class HomeKeyNumbers {
     this.species,
     this.newSpeciesThisYear,
   });
+
+  /// The share (0 to 1) of every species seen that was new this year, or
+  /// null when either count is missing.
+  double? get newSpeciesShare {
+    final all = species;
+    final fresh = newSpeciesThisYear;
+    if (all == null || all <= 0 || fresh == null) return null;
+    return (fresh / all).clamp(0.0, 1.0);
+  }
+
+  /// How far today is (0 to 1) from the last dive to the next trip's first
+  /// day, or null without both.
+  double? get tripProgress {
+    final since = daysSinceLastDive;
+    final trip = nextTrip;
+    if (since == null || trip == null) return null;
+    final behind = since < 0 ? 0 : since;
+    final span = behind + trip.daysUntilStart;
+    return span == 0 ? 1 : behind / span;
+  }
 
   bool has(HomeKeyNumber tile) => switch (tile) {
     HomeKeyNumber.dives || HomeKeyNumber.timeUnder => true,

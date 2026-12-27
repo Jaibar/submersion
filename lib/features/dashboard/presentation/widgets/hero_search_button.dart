@@ -8,25 +8,21 @@ import 'package:submersion/core/router/section_navigation.dart';
 import 'package:submersion/features/global_search/presentation/providers/global_search_providers.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 
-/// Global search from the welcome banner on desktop: a pill naming what it
-/// finds, with the keyboard shortcut where there is a keyboard, or a search
-/// icon where the banner has no room for the pill. Either opens the same
-/// page as the nav entry and Cmd/Ctrl+F, with the caret in its field.
+/// Global search from the welcome banner on desktop: a magnifying glass by
+/// the logo at every width (issue #5475). It opens the same page as the nav
+/// entry and Cmd/Ctrl+F, with the caret in its field, and its tooltip names
+/// that shortcut where there is a keyboard.
 class HeroSearchButton extends ConsumerWidget {
-  /// The icon alone, whatever the room.
-  final bool compact;
+  const HeroSearchButton({super.key});
 
-  const HeroSearchButton({this.compact = false, super.key});
+  /// Faint white glass, with no outline, so the button sits as quietly as
+  /// the stats beside it (issue #5258).
+  static const Color fill = Color(0x24FFFFFF);
 
-  /// Narrower than this, the pill would cut its label short: the icon shows.
-  static const double pillMinWidth = 240;
+  /// The glass: the stats' 85% white.
+  static const Color iconColor = Color(0xD9FFFFFF);
 
-  /// The pill's widest, so it reads as a field and not a bar.
-  static const double pillMaxWidth = 440;
-
-  /// 30% black under white text: 5.18:1 over the light ocean's brightest
-  /// stop, so the label clears 4.5:1 with room for the shimmer.
-  static const Color pillFill = Color(0x4D000000);
+  static const double _size = 44;
 
   /// The Cmd/Ctrl+F hint for [platform], or null where a keyboard is not a
   /// given (phones and tablets).
@@ -48,93 +44,24 @@ class HeroSearchButton extends ConsumerWidget {
     ).displayKey(platform);
   }
 
-  void _open(BuildContext context, WidgetRef ref) {
-    ref.read(globalSearchFocusPendingProvider.notifier).state = true;
-    context.pushOrReturnTo(kGlobalSearchLocation);
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final label = context.l10n.dashboard_hero_search;
-    if (compact) return _icon(context, ref, label);
-    return LayoutBuilder(
-      builder: (context, constraints) => constraints.maxWidth < pillMinWidth
-          ? _icon(context, ref, label)
-          : _pill(context, ref, label),
-    );
-  }
-
-  Widget _icon(BuildContext context, WidgetRef ref, String label) => IconButton(
-    tooltip: label,
-    onPressed: () => _open(context, ref),
-    style: IconButton.styleFrom(
-      backgroundColor: pillFill,
-      minimumSize: const Size.square(44),
-    ),
-    icon: const Icon(Icons.search, color: Colors.white),
-  );
-
-  Widget _pill(BuildContext context, WidgetRef ref, String label) {
-    final theme = Theme.of(context);
     final shortcut = shortcutLabel(defaultTargetPlatform);
-    final edge = Colors.white.withValues(alpha: 0.35);
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: pillMaxWidth, minHeight: 44),
-      child: Semantics(
-        button: true,
-        label: label,
-        child: Material(
-          color: pillFill,
-          shape: StadiumBorder(side: BorderSide(color: edge)),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => _open(context, ref),
-            // The label is spoken once, by the button above.
-            child: ExcludeSemantics(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: Row(
-                  children: [
-                    const Icon(Icons.search, size: 18, color: Colors.white),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    if (shortcut != null) ...[
-                      const SizedBox(width: 8),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          border: Border.all(color: edge),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 1,
-                          ),
-                          child: Text(
-                            shortcut,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
+    return IconButton(
+      tooltip: shortcut == null
+          ? label
+          : context.l10n.dashboard_hero_searchWithShortcut(label, shortcut),
+      onPressed: () {
+        ref.read(globalSearchFocusPendingProvider.notifier).state = true;
+        context.pushOrReturnTo(kGlobalSearchLocation);
+      },
+      style: IconButton.styleFrom(
+        backgroundColor: fill,
+        minimumSize: const Size.square(_size),
+        fixedSize: const Size.square(_size),
       ),
+      icon: const Icon(Icons.search, color: iconColor),
     );
   }
 }

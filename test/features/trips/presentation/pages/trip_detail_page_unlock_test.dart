@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:submersion/features/checklists/presentation/widgets/trip_checklists_panel.dart';
 import 'package:submersion/features/divers/presentation/providers/profile_hides_providers.dart';
 import 'package:submersion/features/trips/domain/entities/trip.dart';
 import 'package:submersion/features/trips/presentation/editing/trip_card_ids.dart';
@@ -118,8 +119,7 @@ void main() {
     expect(find.byKey(const Key('trip-gear-add')), findsNothing);
     await showTab(tester, l.trips_detail_tab_checklist);
     expect(find.text(l.checklists_addChecklist), findsNothing);
-    // Starting a pre-dive session makes a record of its own.
-    expect(find.text(l.trips_detail_preDive_action), findsOneWidget);
+    expect(find.text('Pre-dive checklist'), findsNothing);
   });
 
   testWidgets('notes in one sitting save as one entry and lock', (
@@ -358,6 +358,22 @@ void main() {
       expect(find.byType(TripDayPicker), findsOneWidget);
     });
 
+    // A planned trip has the strip too (issue #5886), and it folds the same
+    // way over its planned trip page.
+    testWidgets("folds while the header card is open on a planned trip's "
+        'page, and comes back at Done', (tester) async {
+      await pumpTripPage(tester);
+      await unlock(tester);
+      expect(find.byType(TripDayPicker), findsOneWidget);
+
+      await openCard(tester, l.settings_conflict_ref_trip);
+      expect(find.byType(TripDayPicker), findsNothing);
+
+      await tester.tap(find.text(l.common_action_done).first);
+      await tester.pumpAndSettle();
+      expect(find.byType(TripDayPicker), findsOneWidget);
+    });
+
     testWidgets('folds while the Notes card is open on the Trip page', (
       tester,
     ) async {
@@ -551,7 +567,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text(l.trips_detail_preDive_action), findsOneWidget);
+    expect(find.byType(TripChecklistsPanel), findsOneWidget);
   });
 
   testWidgets('a failed Unhide leaves the sitting as it was', (tester) async {

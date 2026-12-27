@@ -58,13 +58,15 @@ backup". What actually leaves the device:
 | Destination | What is sent | Triggered by |
 |---|---|---|
 | Google Drive, Dropbox, S3-compatible storage (user's own account) | Encrypted sync and backup envelopes | User enables sync or takes a backup |
-| `nominatim.openstreetmap.org` | Dive site coordinates, for reverse geocoding | User geocodes a site |
+| `nominatim.openstreetmap.org` | Dive site coordinates, for reverse geocoding; a dive center's name, city and country, to find its details | User geocodes a site, or taps Search for details on a dive center |
+| `www.scubago.com` | The number of one SSI dive site, as the user entered it | User taps Fill in From SSI on a dive site |
 | `tile.openstreetmap.org`, `tile.opentopomap.org`, `server.arcgisonline.com`, `data.geo.admin.ch` | Map tile requests, which imply the viewed area | User opens a map |
 | `connectapi.garmin.com`, `sso.garmin.com` | Garmin account credentials via Garmin's own OAuth, then dive downloads | User connects Garmin Connect |
 | `lr.adobe.io`, `ims-na1.adobelogin.com` | Adobe account OAuth, then photo library queries | User connects Lightroom |
 | `www.googleapis.com`, `oauth2.googleapis.com` | Google account OAuth for Drive scope | User connects Google Drive |
 | iNaturalist, GBIF, NOAA, EMODnet, GMRT and similar | Coordinates, for nearby species and bathymetry | User opens those features |
 | `api.github.com` | Nothing user-specific; update check | Automatic |
+| `raw.githubusercontent.com` | Nothing user-specific; which server place lookups go to | User makes one of the Nominatim lookups above |
 
 That table is a summary. The complete inventory, built by enumerating
 transport primitives rather than endpoint strings, is in Appendix A. The short
@@ -687,7 +689,7 @@ Depth, duration, temperatures, conditions, weather and tide. Any number of cylin
 Download straight from your computer over Bluetooth LE or USB, across 30 manufacturers, powered by libdivecomputer. Incremental downloads fetch only what is new. Duplicate review scores each match and offers four ways to resolve it. Two computers on one dive show their profiles overlaid.
 
 PROFILE AND DECOMPRESSION ANALYSIS
-Buhlmann ZH-L16C with your own gradient factors. All 16 tissue compartments for nitrogen and helium. CNS percentage, OTU and ppO2 with daily and weekly totals. Your computer's NDL, ceiling and TTS shown beside the model's.
+Buhlmann ZH-L16C with your own gradient factors. All 16 tissue compartments for nitrogen and helium. CNS percentage, OTU and ppO2, with OTU held to the REPEX limits for each day and each run of consecutive diving days. Your computer's NDL, ceiling and TTS shown beside the model's.
 
 DIVE PLANNING AND GAS
 Multi-segment plans for open circuit, CCR, SCR and PSCR. Bailout checked against the worst moment of the profile. Contingencies, range tables and repetitive-dive seeding. MOD, best mix, rock bottom and a real-gas blender with fill costs.
@@ -1036,10 +1038,13 @@ dive site's coordinates to any of these:
 
 | Destination | Feature |
 |---|---|
-| `nominatim.openstreetmap.org` | Reverse and forward geocoding |
+| `nominatim.openstreetmap.org` | Reverse and forward geocoding, and Search for details on a dive center, which sends its name, city and country |
+| `raw.githubusercontent.com` | Receives no coordinates: which server the Nominatim lookups above go to (`nominatim_host.dart`), asked before one, at most once an hour |
+| `www.scubago.com` | Receives no coordinates: From SSI on a dive site, which asks for one SSI dive site's public page by its number (`ssi_site_fetch_service.dart`) |
 | `tile.openstreetmap.org`, `tile.opentopomap.org`, `server.arcgisonline.com`, `data.geo.admin.ch` | Map tiles, which imply the viewed area |
 | `archive-api.open-meteo.com` | Historical weather for a dive's date and place |
-| `api.open-meteo.com` | Elevation lookup |
+| `api.open-meteo.com` | Elevation lookup, and the forecast on a dive site's page |
+| `marine-api.open-meteo.com` | Waves and sea temperature on a dive site's page |
 | `api.tidesandcurrents.noaa.gov` | Tide stations near a site |
 | `api.inaturalist.org` | Species lookup |
 | `api.gbif.org` | Nearby species |

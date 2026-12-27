@@ -28,6 +28,7 @@ import 'package:submersion/core/router/training_locations.dart';
 import 'package:submersion/features/training/presentation/pages/training_page.dart';
 import 'package:submersion/core/constants/feature_flags.dart';
 import 'package:submersion/core/router/app_router.dart';
+import 'package:submersion/core/router/retired_planning_tools.dart';
 import 'package:submersion/features/connections/presentation/connections_links.dart';
 import 'package:submersion/features/checklists/presentation/pages/checklist_template_edit_page.dart';
 import 'package:submersion/features/checklists/presentation/pages/checklist_templates_page.dart';
@@ -40,6 +41,7 @@ import 'package:submersion/features/marine_life/presentation/pages/species_page.
 import 'package:submersion/features/safety/presentation/pages/incident_edit_page.dart';
 import 'package:submersion/features/safety/presentation/pages/incidents_list_page.dart';
 import 'package:submersion/features/safety/presentation/pages/cns_otu_page.dart';
+import 'package:submersion/features/unit_converter/presentation/pages/unit_converter_page.dart';
 import 'package:submersion/features/safety/presentation/pages/no_fly_page.dart';
 import 'package:submersion/features/surface_interval_tool/presentation/pages/surface_interval_tool_page.dart';
 import 'package:submersion/features/settings/presentation/pages/manage_currency_rules_page.dart';
@@ -55,6 +57,7 @@ import 'package:submersion/features/shared_library/presentation/pages/connect_sh
 import 'package:submersion/features/shared_library/presentation/pages/shared_library_members_page.dart';
 import 'package:submersion/features/settings/presentation/pages/profile_metric_colors_page.dart';
 import 'package:submersion/features/settings/presentation/pages/raw_dive_data_page.dart';
+import 'package:submersion/features/settings/presentation/pages/repair_database_page.dart';
 import 'package:submersion/l10n/arb/app_localizations.dart';
 import 'package:submersion/features/dive_log/domain/models/dive_filter_state.dart';
 import 'package:submersion/features/dive_log/presentation/pages/dive_list_page.dart';
@@ -1291,6 +1294,28 @@ void main() {
     expect(route.builder!(context, state), isA<RawDiveDataPage>());
   });
 
+  // Settings > Data > Data tools > Repair database (issue #6053).
+  testWidgets('repairDatabase builds its page at /settings/repair-database', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    final context = tester.element(find.byType(SizedBox));
+    final config = router.configuration;
+    final route = _findRouteByName(config.routes, 'repairDatabase');
+    expect(route, isNotNull);
+    expect(route!.path, 'repair-database');
+
+    final state = GoRouterState(
+      config,
+      uri: Uri.parse('/settings/repair-database'),
+      matchedLocation: '/settings/repair-database',
+      fullPath: '/settings/repair-database',
+      pathParameters: const {},
+      pageKey: const ValueKey('/settings/repair-database'),
+    );
+    expect(route.builder!(context, state), isA<RepairDatabasePage>());
+  });
+
   group('app_router checklist templates routes', () {
     testWidgets(
       'newChecklistTemplate and editChecklistTemplate builders return '
@@ -1475,6 +1500,35 @@ void main() {
       );
     });
 
+    testWidgets('a widget tap opens no-fly outside the tabs, behind the '
+        'planning disclaimer (#5255)', (tester) async {
+      final route = router.configuration.routes
+          .whereType<GoRoute>()
+          .singleWhere((route) => route.name == 'noFlyLink');
+      late BuildContext context;
+      await tester.pumpWidget(
+        Builder(
+          builder: (built) {
+            context = built;
+            return const SizedBox();
+          },
+        ),
+      );
+      final state = GoRouterState(
+        router.configuration,
+        uri: Uri.parse('/no-fly'),
+        matchedLocation: '/no-fly',
+        fullPath: '/no-fly',
+        pathParameters: const {},
+        pageKey: const ValueKey('/no-fly'),
+      );
+
+      final page = route.builder!(context, state);
+
+      expect(page, isA<PlanningDisclaimerGate>());
+      expect((page as PlanningDisclaimerGate).child, isA<NoFlyPage>());
+    });
+
     test('no-fly is a direct child of /planning (matches the hub tile)', () {
       // Regression: the "Flying after diving" hub tile navigates to
       // '/planning/no-fly'. The route used to live under 'dive-planner'
@@ -1555,6 +1609,28 @@ void main() {
       expect(cnsOtu!.builder!(context, state), isA<CnsOtuPage>());
     });
 
+    testWidgets('unitConverter route builds the UnitConverterPage', (
+      tester,
+    ) async {
+      await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+      final context = tester.element(find.byType(SizedBox));
+
+      final route = _findRouteByName(
+        router.configuration.routes,
+        'unitConverter',
+      );
+      expect(route, isNotNull);
+      final state = GoRouterState(
+        router.configuration,
+        uri: Uri.parse('/planning/unit-converter'),
+        matchedLocation: '/planning/unit-converter',
+        fullPath: '/planning/unit-converter',
+        pathParameters: const {},
+        pageKey: const ValueKey('/planning/unit-converter'),
+      );
+      expect(route!.builder!(context, state), isA<UnitConverterPage>());
+    });
+
     testWidgets(
       'editPlan builder threads planId; divePlanner builds a new plan',
       (tester) async {
@@ -1595,7 +1671,7 @@ void main() {
     // Regression: the gate used to live inside PlanningPage's and
     // GasCalculatorsPage's own build() methods. A plain GoRoute only renders
     // its own exact-match page, so a deep link straight to a leaf route below
-    // them (the deco calculator, a gas calculator detail page, ...) replaced
+    // them (the weight calculator, a gas calculator detail page, ...) replaced
     // those pages outright and never reached the gate. It now lives in a
     // ShellRoute around the whole /planning subtree, so whichever leaf route
     // matched is still wrapped.
@@ -1625,12 +1701,12 @@ void main() {
               shell.routes.any((r) => r is GoRoute && r.name == 'planning'),
         );
 
-    test('deco-calculator and the gas calculators share one gated shell', () {
-      final decoShell = shellContaining('decoCalculator');
+    test('weight-calculator and the gas calculators share one gated shell', () {
+      final weightShell = shellContaining('weightCalculator');
       final gasShell = shellContaining('gasCalculators');
-      expect(decoShell, same(gatedShell()));
+      expect(weightShell, same(gatedShell()));
       expect(
-        decoShell,
+        weightShell,
         same(gasShell),
         reason:
             'One shell must cover the whole /planning subtree, not a '
@@ -1644,14 +1720,14 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: SizedBox()));
       final context = tester.element(find.byType(SizedBox));
 
-      final shell = shellContaining('decoCalculator');
+      final shell = shellContaining('weightCalculator');
       final state = GoRouterState(
         router.configuration,
-        uri: Uri.parse('/planning/deco-calculator'),
-        matchedLocation: '/planning/deco-calculator',
-        fullPath: '/planning/deco-calculator',
+        uri: Uri.parse('/planning/weight-calculator'),
+        matchedLocation: '/planning/weight-calculator',
+        fullPath: '/planning/weight-calculator',
         pathParameters: const {},
-        pageKey: const ValueKey('/planning/deco-calculator'),
+        pageKey: const ValueKey('/planning/weight-calculator'),
       );
       const leaf = SizedBox(key: Key('leaf'));
       // A NoTransitionPage, like every other top-level tab: a builder-only
@@ -1665,6 +1741,57 @@ void main() {
       expect((wrapped as PlanningDisclaimerGate).child, same(leaf));
     });
 
+    // The Deco Calculator was removed in favour of the Dive Planner (#6135):
+    // its page address and its hub selection both go to the planner.
+    testWidgets('the retired deco calculator addresses redirect to the dive '
+        'planner', (tester) async {
+      await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+      final context = tester.element(find.byType(SizedBox));
+
+      Future<String?> redirect(String path, String location) async {
+        final route = _findRouteByPath(router.configuration.routes, path);
+        expect(route?.redirect, isNotNull, reason: path);
+        return route!.redirect!(
+          context,
+          GoRouterState(
+            router.configuration,
+            uri: Uri.parse(location),
+            matchedLocation: Uri.parse(location).path,
+            fullPath: path,
+            pathParameters: const {},
+            pageKey: ValueKey(location),
+          ),
+        );
+      }
+
+      // Each retired tool has both of its addresses redirected: the router
+      // builds the page route from the same map the hub redirect reads.
+      expect(kRetiredPlanningToolLocations, contains('deco-calculator'));
+      for (final MapEntry(key: id, value: target)
+          in kRetiredPlanningToolLocations.entries) {
+        expect(await redirect(id, '/planning/$id'), target, reason: id);
+        expect(
+          await redirect('/planning', '/planning?tool=$id'),
+          target,
+          reason: id,
+        );
+      }
+      expect(
+        kRetiredPlanningToolLocations['deco-calculator'],
+        '/planning/dive-planner',
+      );
+      expect(await redirect('/planning', '/planning?tool=no-fly'), isNull);
+      // The hub's redirect also runs for its children, which it must leave
+      // alone or the planner would redirect to itself.
+      expect(
+        await redirect(
+          '/planning',
+          '/planning/dive-planner?tool=deco-calculator',
+        ),
+        isNull,
+      );
+    });
+
     test('every tool under /planning is inside the gated shell', () {
       // Each of these is reachable by a direct deep link that bypasses
       // PlanningPage/GasCalculatorsPage entirely, so each needs its OWN
@@ -1674,7 +1801,6 @@ void main() {
         'planning',
         'divePlanner',
         'editPlan',
-        'decoCalculator',
         'gasCalculators',
         'weightCalculator',
         'surfaceInterval',
@@ -1754,6 +1880,20 @@ void main() {
           isFalse,
           reason: '$destination does not resolve to any route',
         );
+      });
+    }
+  });
+
+  group('buddy groups (issue #5814)', () {
+    for (final (location, name) in const [
+      ('/buddies/groups', 'buddyGroups'),
+      ('/buddies/groups/new', 'newBuddyGroup'),
+      ('/buddies/groups/g1', 'buddyGroup'),
+    ]) {
+      test('$location opens $name, not a buddy', () {
+        final match = router.configuration.findMatch(Uri.parse(location));
+        expect(match.isError, isFalse);
+        expect(match.last.route.name, name);
       });
     }
   });
@@ -2601,6 +2741,7 @@ void main() {
       '/settings/import-options',
       '/settings/data-tools',
       '/settings/agent-access',
+      '/settings/immich',
       '/settings/setup',
       '/settings/setup?step=sync',
       '/settings/setup?again=true',

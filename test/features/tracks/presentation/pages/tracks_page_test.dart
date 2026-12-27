@@ -50,7 +50,14 @@ import '../../../../helpers/test_database.dart';
 /// Hands back a fixed preview so the flow can be followed past the picker.
 class _PreparedNavImport implements NavTrackImportService {
   @override
-  ParsedNavTrack parseFile(Uint8List bytes) => throw UnimplementedError();
+  Future<Map<String, Set<int>>> storedEncPointCounts() async => const {};
+
+  @override
+  Future<NavTrackFileRead> readFile(
+    Uint8List bytes, {
+    String? fileName,
+    List<Dive>? dives,
+  }) => throw UnimplementedError();
 
   @override
   Future<bool> updateFromFile({
@@ -94,6 +101,7 @@ class _PreparedNavImport implements NavTrackImportService {
       nearbyDives: const [],
       duplicateOfRouteId: null,
       sourceRef: fileName ?? '',
+      sourceFile: bytes,
     );
   }
 
@@ -204,6 +212,14 @@ const _twoFixes = [
 ];
 const _desktop = Size(1400, 900);
 
+/// The surface [app] gives a test that names no size: a little taller than
+/// the test default of 800 x 600.
+/// The recording card at the top of the list gained an "Open dive day"
+/// button (#6052), and the list builds its rows lazily: at 600 tall the
+/// second track row fell under the fold, so tests that read two rows found
+/// one. The width, which decides the layout, is unchanged.
+const _phoneSurface = Size(800, 680);
+
 void main() {
   late GpsTrackRepository repo;
   late _RecordingNavRepository navRepo;
@@ -243,6 +259,15 @@ void main() {
     // Riverpod's sealed Override type is not re-exported; see test_app.dart.
     List<dynamic> extraOverrides = const [],
   }) async {
+    final binding = TestWidgetsFlutterBinding.instance;
+    final view = binding.platformDispatcher.views.first;
+    // Only the untouched test default grows: a test that sized its own
+    // surface, with [size] or setSurfaceSize, keeps it.
+    if (size == null &&
+        view.physicalSize / view.devicePixelRatio == const Size(800, 600)) {
+      await binding.setSurfaceSize(_phoneSurface);
+      addTearDown(() => binding.setSurfaceSize(null));
+    }
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
     final router = GoRouter(
@@ -273,6 +298,12 @@ void main() {
         GoRoute(
           path: '/dives/match-sites',
           builder: (_, _) => const Scaffold(body: Text('MATCH-SITES-PAGE')),
+        ),
+        GoRoute(
+          path: '/transfer',
+          builder: (_, state) => Scaffold(
+            body: Text('TRANSFER ${state.uri.queryParameters['selected']}'),
+          ),
         ),
       ],
     );
@@ -645,6 +676,11 @@ void main() {
     });
 
     testWidgets('an underwater row shows its own info card', (tester) async {
+      // Under the recording card's Open dive day button (#6052) the row
+      // runs past an 800x600 surface, as the test below already found for
+      // two rows: size it to the 1400x900 layout so the row is hittable.
+      await tester.binding.setSurfaceSize(_desktop);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         await app(size: _desktop, underwater: [_uw(anchored: true)]),
       );
@@ -762,8 +798,27 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('tracks-import')));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tracks-import-file')));
+    await tester.pumpAndSettle();
 
     expect(find.byType(NavTrackImportReviewPage), findsOneWidget);
+  });
+
+  testWidgets('the Import action opens Transfer > Navigation consoles', (
+    tester,
+  ) async {
+    await tester.pumpWidget(await app());
+    await tester.pumpAndSettle();
+    // No Bluetooth button of its own: the consoles sit in the Import menu.
+    expect(find.byIcon(Icons.bluetooth_searching), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('tracks-import')));
+    await tester.pumpAndSettle();
+    expect(find.text('Download from a navigation console'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('tracks-import-nav-console')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('TRANSFER navConsoles'), findsOneWidget);
   });
 
   testWidgets('a kind link arriving while Tracks is open applies it', (

@@ -10,6 +10,9 @@ import 'package:submersion/features/documents/domain/entities/document.dart';
 import 'package:submersion/features/documents/presentation/editing/record_document_links_sitting.dart';
 import 'package:submersion/features/media/presentation/editing/record_media_sitting.dart';
 import 'package:submersion/features/media/presentation/helpers/offer_site_review_after_import.dart';
+import 'package:submersion/features/trips/presentation/editing/trip_costs_sitting.dart';
+import 'package:submersion/features/trips/presentation/providers/trip_cost_providers.dart';
+import 'package:submersion/features/trips/presentation/widgets/courses/trip_courses_builder.dart';
 import 'package:submersion/features/trips/data/services/trip_edit_save_service.dart';
 import 'package:submersion/features/trips/domain/entities/dive_candidate.dart';
 import 'package:submersion/features/trips/domain/entities/trip.dart';
@@ -20,11 +23,14 @@ import 'package:submersion/features/trips/presentation/editing/trip_gear_sitting
 import 'package:submersion/features/trips/presentation/editing/trip_header_card_editor.dart';
 import 'package:submersion/features/trips/presentation/editing/trip_itinerary_sitting.dart';
 import 'package:submersion/features/trips/presentation/editing/trip_photos_sitting.dart';
+import 'package:submersion/features/trips/presentation/editing/trip_site_wishes_sitting.dart';
 import 'package:submersion/features/trips/presentation/editing/trip_vessel_sitting.dart';
+import 'package:submersion/features/trips/presentation/helpers/offer_visibility_rerate.dart';
 import 'package:submersion/features/trips/presentation/providers/liveaboard_providers.dart';
 import 'package:submersion/features/trips/presentation/providers/trip_cylinder_providers.dart';
 import 'package:submersion/features/trips/presentation/providers/trip_equipment_providers.dart';
 import 'package:submersion/features/trips/presentation/providers/trip_providers.dart';
+import 'package:submersion/features/trips/presentation/providers/trip_site_wish_providers.dart';
 import 'package:submersion/features/trips/presentation/widgets/dive_assignment_dialog.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/shared/widgets/record_editing/edit_session.dart';
@@ -34,7 +40,7 @@ const _log = LoggerService('TripSittingHost');
 
 /// Loads what a sitting on a trip holds besides its own values: who it is
 /// shared with, the vessel, the itinerary days, the checklists, the packed
-/// gear and cylinder board, and the document links.
+/// gear and cylinder board, the courses, and the document links.
 void loadTripSitting(EditSession<Trip> session, ProviderContainer container) {
   // Read now: an owner's Save clears share rows a sync race left beside
   // the Everyone flag, as the form's did, whichever card it changed.
@@ -67,6 +73,12 @@ void loadTripSitting(EditSession<Trip> session, ProviderContainer container) {
     cylinders: container.read(tripCylinderRepositoryProvider),
     copier: container.read(tripFillPassportCopierProvider),
   ).load(session);
+  tripSiteWishes(container.read(tripSiteWishRepositoryProvider)).load(session);
+  tripCostsList(
+    repository: container.read(tripCostRepositoryProvider),
+    viewer: () => container.read(validatedCurrentDiverIdProvider.future),
+  ).load(session);
+  tripCoursesList(container.read).load(session);
   holdTripPhotos(session, container.read);
   _holdTripDocuments(session, container);
 }
@@ -151,6 +163,9 @@ mixin TripSittingHost<W extends ConsumerStatefulWidget>
     if (!ask) return true;
     final stored = session.stored;
     final working = session.working;
+    // A trip saved with no dates has no dives in them to offer (#5287).
+    final workingStart = working.startDate, workingEnd = working.endDate;
+    if (workingStart == null || workingEnd == null) return true;
     final trips = ref.read(tripRepositoryProvider);
     final List<DiveCandidate> found;
     try {
@@ -165,8 +180,8 @@ mixin TripSittingHost<W extends ConsumerStatefulWidget>
       }
       found = await trips.findCandidateDivesForTrip(
         tripId: stored.id,
-        startDate: working.startDate,
-        endDate: working.endDate,
+        startDate: workingStart,
+        endDate: workingEnd,
         diverId: forDiver,
       );
     } catch (e, stackTrace) {
@@ -274,6 +289,18 @@ mixin TripSittingHost<W extends ConsumerStatefulWidget>
       }
       messenger?.showSnackBar(
         SnackBar(content: Text(l10n.trips_diveScan_added(assigned.count))),
+      );
+    }
+    // A changed visibility scale offers to re-rate the trip's chip-rated
+    // dives (issue #5543); best effort, as the photo review below.
+    if (result case final saved? when mounted) {
+      unawaited(
+        offerVisibilityReRate(
+          context,
+          before: saved.before,
+          after: saved.after,
+          messenger: messenger,
+        ),
       );
     }
     if (photoDiveIds.isNotEmpty && mounted) {

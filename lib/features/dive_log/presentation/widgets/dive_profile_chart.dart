@@ -5,14 +5,17 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:submersion/core/theme/chart_tooltip_colors.dart';
 import 'package:submersion/core/theme/backdrop_color.dart';
 import 'package:submersion/core/providers/provider.dart';
 
 import 'package:submersion/core/constants/enums.dart';
 import 'package:submersion/core/constants/profile_metrics.dart';
+import 'package:submersion/features/dive_log/domain/services/deco_zone_entry.dart';
 import 'package:submersion/features/dive_log/presentation/info/dive_profile_info.dart';
 import 'package:submersion/features/dive_log/presentation/providers/species_profile_providers.dart';
 import 'package:submersion/features/dive_log/presentation/utils/chart_drag_crossing.dart';
+import 'package:submersion/features/dive_log/presentation/utils/cylinder_namer.dart';
 import 'package:submersion/features/dive_log/presentation/utils/gas_switch_format.dart';
 import 'package:submersion/features/dive_log/presentation/utils/mini_profile_geometry.dart';
 import 'package:submersion/features/dive_log/presentation/utils/profile_time_domain.dart';
@@ -22,6 +25,7 @@ import 'package:submersion/core/deco/entities/dive_environment.dart';
 import 'package:submersion/core/deco/gas_switch/gas_switch_efficiency.dart';
 import 'package:submersion/core/utils/minutes_seconds.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/profile_deco_zone_line.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/species_profile_overlay.dart';
 import 'package:submersion/features/gas_calculators/presentation/providers/icd_calculator_providers.dart'
     show icdWarningsEnabledProvider;
@@ -41,6 +45,7 @@ import 'package:submersion/features/dive_log/presentation/utils/gas_consumption_
 import 'package:submersion/features/dive_log/presentation/providers/profile_legend_provider.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/chart_series_cache.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/chart_touch_recognizer.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/computer_metric_visibility.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/deco_stop_band.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/dive_profile_legend.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/legend_candidates.dart';
@@ -79,12 +84,13 @@ import 'package:submersion/features/dive_log/presentation/widgets/photo_marker_o
 import 'package:submersion/features/dive_log/presentation/widgets/profile_cursor_tooltip.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_line_hover.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/safety_findings_overlay.dart';
-import 'package:submersion/l10n/arb/app_localizations.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/core/ui/chart_viewport.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_event_labels.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/profile_highlight_range.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/counterdiffusion_overlay.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/gas_sharing_overlay.dart';
+import 'package:submersion/core/theme/status_colors.dart';
 import 'package:submersion/features/dive_log/domain/entities/counterdiffusion_analysis.dart';
 import 'package:submersion/core/ui/trackpad_zoom_recognizer.dart';
 import 'package:submersion/features/dive_log/presentation/formatters/profile_event_label.dart';
@@ -106,7 +112,7 @@ const double ceilingFillAlpha = 0.10;
 /// across a banded scale (issue #2228 follow-up), so they never drive the
 /// right axis, but that is no reason to leave them out of the same
 /// hover-highlight/bold-row treatment every axis-driven metric gets.
-enum ChartOnlyMetric { ceiling, decoStop, mod, depth }
+enum ChartOnlyMetric { ceiling, decoStop, mod, depth, decoZone }
 
 /// Which of the three mutually exclusive ways [DiveProfileChart] shows the
 /// touched/hovered sample's readout.
@@ -323,6 +329,13 @@ class DiveProfileChart extends ConsumerStatefulWidget {
   /// Ceiling curve in meters, same length as profile
   final List<double>? ceilingCurve;
 
+  /// The deco zone in meters, same length as profile, negative above the
+  /// surface (issue #5275). Null or empty offers nothing.
+  final List<double>? decoZoneCurve;
+
+  /// Where the final ascent enters the deco zone.
+  final DecoZoneEntry? decoZoneEntry;
+
   /// Deco stop levels in meters, same length as profile. Drawn as a stepped
   /// band from the stop depth up to the surface.
   final List<double>? decoStopCurve;
@@ -331,23 +344,33 @@ class DiveProfileChart extends ConsumerStatefulWidget {
   /// calculated, used to label the ceiling "Ceiling (calc)" (issue #2552).
   final bool labelCeilingAsCalculated;
 
+  /// Whether the active source says which stops its computer asked for; null
+  /// when unknown.
+  final bool? hasComputerStopInfo;
+
+  /// Whether the active source's NDL and stops are both the calculation's,
+  /// so a spent NDL over an empty stop curve reads as no stop needed
+  /// ([ProfileAnalysis.decoIsPlanned]).
+  final bool decoIsPlanned;
+
+  /// The lines the active source's computer recorded; null when unknown.
+  final Set<ComputerMetric>? recordedComputerMetrics;
+
   /// Ascent rate data for each profile point
   final List<AscentRatePoint>? ascentRates;
 
   /// Profile events to display as markers
   final List<ProfileEvent>? events;
 
-  /// NDL values in seconds for each point (-1 = in deco)
-  final List<int>? ndlCurve;
+  /// NDL values in seconds for each point (-1 = in deco); a null sample is a
+  /// gap in the computer's readings.
+  final List<int?>? ndlCurve;
 
   /// SAC rate curve (bar/min at surface) - smoothed for visualization
   final List<double>? sacCurve;
 
   /// Tank volume in liters (for L/min SAC conversion)
   final double? tankVolume;
-
-  /// Normalization factor to align profile SAC with tank-based SAC
-  final double sacNormalizationFactor;
 
   /// Whether to show ceiling by default
   final bool showCeiling;
@@ -386,6 +409,10 @@ class DiveProfileChart extends ConsumerStatefulWidget {
   /// Off for a read-only chart, whose zoom buttons would do nothing.
   final bool showZoomControls;
 
+  /// Off for a preview that has no room for the legend row (the Home
+  /// panel): the plot then fills the height. [legendLeading] goes with it.
+  final bool showLegend;
+
   /// Whether to show SAC curve by default
   final bool showSac;
 
@@ -405,8 +432,20 @@ class DiveProfileChart extends ConsumerStatefulWidget {
   /// Gas switches for coloring profile segments by active gas
   final List<GasSwitchWithTank>? gasSwitches;
 
-  /// Tanks for determining initial gas color (before first switch)
+  /// Tanks for determining initial gas color (before first switch), and the
+  /// cylinder that gets the starting switch marker (see
+  /// [markStartingCylinder]).
   final List<DiveTank>? tanks;
+
+  /// Whether the dive is on a rebreather, which starts on its diluent: the
+  /// switch marker for the starting cylinder names that cylinder (#5500).
+  final bool onLoop;
+
+  /// Whether the cylinder the dive starts on gets a switch marker at the
+  /// first sample when no switch names it (#5500). Off where [gasSwitches]
+  /// is not the dive's whole list, such as the switch time picker, which
+  /// leaves out the row being picked.
+  final bool markStartingCylinder;
 
   /// Per-tank time-series pressure data (keyed by tank ID)
   /// Used for multi-tank pressure visualization
@@ -580,8 +619,8 @@ class DiveProfileChart extends ConsumerStatefulWidget {
   /// Mean depth curve in meters
   final List<double>? meanDepthCurve;
 
-  /// TTS (Time To Surface) curve in seconds
-  final List<int>? ttsCurve;
+  /// TTS (Time To Surface) curve in seconds; a null sample is a gap
+  final List<int?>? ttsCurve;
 
   /// Late and missed gas switches to shade (#2939); null hides the overlay.
   final GasSwitchEfficiency? gasSwitchEfficiency;
@@ -594,8 +633,9 @@ class DiveProfileChart extends ConsumerStatefulWidget {
   /// line breaks there rather than dropping to zero)
   final List<int?>? gtrCurve;
 
-  /// Cumulative CNS% curve (includes residual from prior dives)
-  final List<double>? cnsCurve;
+  /// Cumulative CNS% curve (includes residual from prior dives); a null
+  /// sample is a gap
+  final List<double?>? cnsCurve;
 
   /// Cumulative OTU curve
   final List<double>? otuCurve;
@@ -661,26 +701,6 @@ class DiveProfileChart extends ConsumerStatefulWidget {
           ? _leftRightAxisNameSize + rightAxisSize(availableWidth)
           : 0) +
       _plotBorderWidth;
-
-  /// Builds the label for a tank's pressure row in the profile tooltip,
-  /// appending the gas type when the tank is known, e.g. "Tank 1 (EAN32)".
-  ///
-  /// [fallbackLabel] is used when the tank has no custom name; callers pass a
-  /// localized default (e.g. "Tank 1") so labeling stays translatable. The
-  /// pinned profile strip names its tank rows with it too.
-  static String tankTooltipLabel(DiveTank? tank, String fallbackLabel) {
-    final base = tank?.name ?? fallbackLabel;
-    if (tank == null) return base;
-    return '$base (${tank.gasMix.name})';
-  }
-
-  /// The [tankTooltipLabel] fallback for [tank], the [index]th cylinder
-  /// (from 0), as the legend names it: see [tankFallbackTitle].
-  static String tankDefaultLabel(
-    AppLocalizations l10n,
-    DiveTank? tank,
-    int index,
-  ) => tankFallbackTitle(l10n, tank, index + 1);
 
   /// Column widths for [tooltipRowText], used by this widget's own native
   /// bubble ([TooltipPresentation.nativeBubble]) to align its monospace
@@ -878,14 +898,18 @@ class DiveProfileChart extends ConsumerStatefulWidget {
     this.depthAndPressureOnly = false,
     this.emphasizedTankId,
     this.ceilingCurve,
+    this.decoZoneCurve,
+    this.decoZoneEntry,
     this.decoStopCurve,
     this.labelCeilingAsCalculated = false,
+    this.hasComputerStopInfo,
+    this.decoIsPlanned = true,
+    this.recordedComputerMetrics,
     this.ascentRates,
     this.events,
     this.ndlCurve,
     this.sacCurve,
     this.tankVolume,
-    this.sacNormalizationFactor = 1.0,
     this.showCeiling = true,
     this.showDecoStops = true,
     this.showAscentRateColors = false,
@@ -896,6 +920,7 @@ class DiveProfileChart extends ConsumerStatefulWidget {
     this.onSecondaryTapAt,
     this.focusedAnnotationId,
     this.showZoomControls = true,
+    this.showLegend = true,
     this.showSac = false,
     this.markers,
     this.photoMarkers,
@@ -903,6 +928,8 @@ class DiveProfileChart extends ConsumerStatefulWidget {
     this.showPressureThresholdMarkers = false,
     this.gasSwitches,
     this.tanks,
+    this.onLoop = false,
+    this.markStartingCylinder = true,
     this.tankPressures,
     this.estimatedTankIds,
     this.tankSourceColors,
@@ -1001,7 +1028,12 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
 
   // Decompression visualization toggles
   bool _showCeiling = true;
+  bool _showDecoZone = false;
   bool _showDecoStops = true;
+  MetricDataSource _decoStopSource = MetricDataSource.computer;
+  ProfileLegendState _metricSources = const ProfileLegendState();
+  ComputerMetricLines? _metricLinesMemo;
+  List<ChartSourceOverlay>? _metricLinesOverlays;
   bool _showAscentRateColors = false;
   bool _showAscentRateLine = false;
   bool _showEvents = true;
@@ -1071,6 +1103,10 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
   bool get _hasMultiTankPressure =>
       widget.tankPressures != null && widget.tankPressures!.isNotEmpty;
 
+  /// Names the tooltip's cylinders, as every other screen of the dive does.
+  /// Set at the top of each build, before any tooltip row is made.
+  late CylinderNamer _cylinderNamer;
+
   /// Get tank by ID for display purposes
   DiveTank? _getTankById(String tankId) {
     final tanks = widget.tanks;
@@ -1081,16 +1117,9 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     return null;
   }
 
-  /// Sort tank IDs by tank order
-  List<String> _sortedTankIds(Iterable<String> tankIds) {
-    final ids = tankIds.toList();
-    ids.sort((a, b) {
-      final orderA = _getTankById(a)?.order ?? 999;
-      final orderB = _getTankById(b)?.order ?? 999;
-      return orderA.compareTo(orderB);
-    });
-    return ids;
-  }
+  /// Sort tank IDs in the order the cylinders are listed
+  List<String> _sortedTankIds(Iterable<String> tankIds) =>
+      sortTankIdsByGas(tankIds, widget.tanks);
 
   /// Whether per-computer data attributed to [computerId] should be drawn.
   ///
@@ -1179,26 +1208,31 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
   /// gap/format handling.
   List<TooltipRow> _overlayCurveRows<T extends num>({
     required int timestamp,
-    required List<T>? Function(ProfileAnalysis) curveOf,
+    required List<T?>? Function(ProfileAnalysis) curveOf,
     required String label,
     required Color color,
     required String Function(T) formatValue,
     bool Function(T)? skip,
+    // The overlays whose line of this metric is left out get no row.
+    ComputerMetric? hiddenAs,
   }) {
     final rows = <TooltipRow>[];
     for (final overlay in widget.overlays ?? const <ChartSourceOverlay>[]) {
       final analysis = overlay.analysis;
       if (analysis == null) continue;
+      if (hiddenAs != null && _metricLines.hidesOverlay(analysis, hiddenAs)) {
+        continue;
+      }
       final idx = _overlayIndexAt(overlay, timestamp);
       if (idx == null) continue;
       final curve = curveOf(analysis);
       if (curve == null || idx >= curve.length) continue;
       final value = curve[idx];
-      if (skip != null && skip(value)) continue;
+      if (value != null && skip != null && skip(value)) continue;
       rows.add(
         TooltipRow(
           label: '$label · ${overlay.name}',
-          value: formatValue(value),
+          value: value == null ? '-' : formatValue(value),
           bulletColor: _overlayColor(overlay, color),
         ),
       );
@@ -1731,22 +1765,12 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     final n = math.min(widget.profile.length, curve.length);
     if (n == 0) return const [];
     final (start, end) = _viewportSampleWindow(n);
-
-    final presentIndices = <int>[];
-    final presentValues = <double>[];
-    for (var i = start; i < end; i++) {
-      final v = curve[i];
-      if (v == null) continue;
-      presentIndices.add(i);
-      presentValues.add(v.toDouble());
-    }
-    if (presentValues.isEmpty) return const [];
-
-    final kept = decimateSeriesIndices(
-      presentValues,
+    return decimateGappedSeriesIndices(
+      curve,
+      start: start,
+      end: end,
       targetPoints: _curvePointBudget,
     );
-    return [for (final k in kept) presentIndices[k]];
   }
 
   /// Indices of [values] (parallel to [widget.profile]) to render: clipped
@@ -1755,6 +1779,19 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
   /// (min/max per bucket, global extreme, endpoints).
   List<int> _decimatedCurveIndices(List<num> values) => _decimatedIndicesCache
       .putIfAbsent(values, () => _computeDecimatedCurveIndices(values));
+
+  /// [_decimatedCurveIndices], or [_decimatedNullableCurveIndices] for a curve
+  /// that can have gaps.
+  List<int> _gappedCurveIndices(List<num?> curve) => curve is List<num>
+      ? _decimatedCurveIndices(curve)
+      : _decimatedNullableCurveIndices(curve);
+
+  /// Overlay variant of [_gappedCurveIndices]: gaps excluded before
+  /// decimation, so a blank is never sampled as a value.
+  List<int> _gappedOverlayCurveIndices(List<num?> curve) {
+    if (curve is List<num>) return _decimatedOverlayCurveIndices(curve);
+    return decimateGappedSeriesIndices(curve, targetPoints: _curvePointBudget);
+  }
 
   List<int> _computeDecimatedCurveIndices(List<num> values) {
     final n = math.min(widget.profile.length, values.length);
@@ -2016,8 +2053,30 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
   }
 
   /// Whether this dive carries the computer's own (imported) events.
+  ///
+  /// Ascent-rate warnings alone do not count: Diving Log and DiveMate keep
+  /// only the computer's ascent flags, not its event log (#5942), so they
+  /// do not replace the computed safety stop, max depth and ppO2 markers.
   bool get _diveHasImportedEvents =>
-      widget.events?.any((e) => e.source == EventSource.imported) ?? false;
+      widget.events?.any(
+        (e) =>
+            e.source == EventSource.imported &&
+            e.eventType != ProfileEventType.ascentRateWarning,
+      ) ??
+      false;
+
+  /// Whether the computer's ascent flags are this dive's only imported
+  /// events (#5942). They then stand in for the app's computed ascent-rate
+  /// warnings, which would mark the same fast ascent twice, while the other
+  /// computed markers stay.
+  bool get _importedAscentWarningsOnly =>
+      !_diveHasImportedEvents &&
+      (widget.events?.any(
+            (e) =>
+                e.source == EventSource.imported &&
+                e.eventType == ProfileEventType.ascentRateWarning,
+          ) ??
+          false);
 
   /// Seed the legend's "Computed events" toggle from this dive: hidden when the
   /// dive carries the computer's own events, shown otherwise (issue #1523). The
@@ -2195,14 +2254,14 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
         : widget.profile[spot.spotIndex];
     final l10n = context.l10n;
     final rows = <TooltipRow>[];
-    final onSurface = colorScheme.onInverseSurface;
 
-    // Time
+    // Time: a quiet tint of the readout's own text, since every readout
+    // sits on the fixed dark bubble whatever the theme (#6068).
     rows.add(
       TooltipRow(
         label: l10n.diveLog_tooltip_time,
         value: formatMinutesSeconds(point.timestamp),
-        bulletColor: onSurface.withValues(alpha: 0.5),
+        bulletColor: ChartTooltipColors.text.withValues(alpha: 0.5),
       ),
     );
 
@@ -2306,6 +2365,19 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       }
     }
 
+    // Deco zone: no row on a dive that owed no deco, as with the deco stop.
+    if (_showDecoZone && _hasDecoZone) {
+      final zone = _curveValueAt(widget.decoZoneCurve, spot.spotIndex);
+      rows.add(
+        TooltipRow(
+          label: l10n.diveLog_legend_label_decoZone,
+          value: zone != null && zone > 0 ? units.formatDepth(zone) : '-',
+          bulletColor: _metricColor(ProfileMetric.decoZone),
+          metric: ChartOnlyMetric.decoZone,
+        ),
+      );
+    }
+
     // Deco stop. Mirrors the in-chart tooltip row so the panel and fullscreen
     // readouts report the band they are already drawing. Unlike the other
     // rows in this method, a null curve omits the row entirely rather than
@@ -2313,8 +2385,9 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     // had an obligation, and a permanent "-" row would be pure clutter on
     // every recreational dive. An in-range-but-short curve (decimation edge
     // case) still falls back to a placeholder, same as every other row.
-    if (_showDecoStops && widget.decoStopCurve != null) {
-      final stop = _curveValueAt(widget.decoStopCurve, spot.spotIndex) ?? 0.0;
+    final activeStops = _activeDecoStops;
+    if (_showDecoStops && activeStops != null) {
+      final stop = _curveValueAt(activeStops, spot.spotIndex) ?? 0.0;
       rows.add(
         TooltipRow(
           label: l10n.diveLog_tooltip_decoStop,
@@ -2327,7 +2400,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     if (_showDecoStops) {
       for (final overlay in widget.overlays ?? const <ChartSourceOverlay>[]) {
         final idx = _overlayIndexAt(overlay, point.timestamp);
-        final curve = overlay.analysis?.decoStopCurve;
+        final curve = _overlayDecoStops(overlay);
         if (idx == null || curve == null || idx >= curve.length) continue;
         final stop = curve[idx];
         rows.add(
@@ -2394,7 +2467,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
           l10n: context.l10n,
           units: units,
           display: ref.read(gasConsumptionDisplayProvider),
-          sacBarPerMin: sacBarPerMin * widget.sacNormalizationFactor,
+          sacBarPerMin: sacBarPerMin,
           tankVolume: widget.tankVolume,
         );
       }
@@ -2409,23 +2482,22 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     }
 
     // NDL (always shown once enabled; see the comment on the Ceiling row).
-    if (_showNdl) {
-      final hasNdl =
-          widget.ndlCurve != null && spot.spotIndex < widget.ndlCurve!.length;
+    if (_showNdl && !_metricLines.hidesActive(ComputerMetric.ndl)) {
+      final ndl = _curveValueAt(widget.ndlCurve, spot.spotIndex);
       String ndlValue;
-      if (!hasNdl) {
+      if (ndl == null) {
         ndlValue = '-';
+      } else if (ndl < 0) {
+        ndlValue =
+            widget.decoIsPlanned && _noStopAt(_activeDecoStops, spot.spotIndex)
+            ? l10n.diveLog_tooltip_ndlDecoNoStop
+            : l10n.diveLog_playbackStats_deco;
+      } else if (ndl < 3600) {
+        final min = ndl ~/ 60;
+        final sec = ndl % 60;
+        ndlValue = '$min:${sec.toString().padLeft(2, '0')}';
       } else {
-        final ndl = widget.ndlCurve![spot.spotIndex];
-        if (ndl < 0) {
-          ndlValue = l10n.diveLog_playbackStats_deco;
-        } else if (ndl < 3600) {
-          final min = ndl ~/ 60;
-          final sec = ndl % 60;
-          ndlValue = '$min:${sec.toString().padLeft(2, '0')}';
-        } else {
-          ndlValue = l10n.diveLog_tooltip_ndlOverMax;
-        }
+        ndlValue = l10n.diveLog_tooltip_ndlOverMax;
       }
       rows.add(
         TooltipRow(
@@ -2439,12 +2511,18 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     if (_showNdl) {
       for (final overlay in widget.overlays ?? const <ChartSourceOverlay>[]) {
         final idx = _overlayIndexAt(overlay, point.timestamp);
-        final curve = overlay.analysis?.ndlCurve;
+        final curve = _metricLines.overlayNdl(overlay.analysis);
         if (idx == null || curve == null || idx >= curve.length) continue;
         final ndl = curve[idx];
         String overlayNdlValue;
-        if (ndl < 0) {
-          overlayNdlValue = l10n.diveLog_playbackStats_deco;
+        if (ndl == null) {
+          overlayNdlValue = '-';
+        } else if (ndl < 0) {
+          overlayNdlValue =
+              (overlay.analysis?.decoIsPlanned ?? false) &&
+                  _noStopAt(_overlayDecoStops(overlay), idx)
+              ? l10n.diveLog_tooltip_ndlDecoNoStop
+              : l10n.diveLog_playbackStats_deco;
         } else if (ndl < 3600) {
           final min = ndl ~/ 60;
           final sec = ndl % 60;
@@ -2727,14 +2805,12 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     }
 
     // TTS (always shown once enabled; see the Ceiling row comment).
-    if (_showTts) {
-      final hasTts =
-          widget.ttsCurve != null && spot.spotIndex < widget.ttsCurve!.length;
-      final tts = hasTts ? widget.ttsCurve![spot.spotIndex] : 0;
+    if (_showTts && !_metricLines.hidesActive(ComputerMetric.tts)) {
+      final tts = _curveValueAt(widget.ttsCurve, spot.spotIndex);
       rows.add(
         TooltipRow(
           label: l10n.diveLog_tooltip_tts,
-          value: !hasTts
+          value: tts == null
               ? '-'
               : tts > 0
               ? '${(tts / 60).ceil()} ${l10n.units_profileMetric_min}'
@@ -2747,13 +2823,15 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     if (_showTts) {
       for (final overlay in widget.overlays ?? const <ChartSourceOverlay>[]) {
         final idx = _overlayIndexAt(overlay, point.timestamp);
-        final curve = overlay.analysis?.ttsCurve;
+        final curve = _metricLines.overlayTts(overlay.analysis);
         if (idx == null || curve == null || idx >= curve.length) continue;
         final tts = curve[idx];
         rows.add(
           TooltipRow(
             label: '${l10n.diveLog_tooltip_tts} · ${overlay.name}',
-            value: tts > 0
+            value: tts == null
+                ? '-'
+                : tts > 0
                 ? '${(tts / 60).ceil()} ${l10n.units_profileMetric_min}'
                 : '0 ${l10n.units_profileMetric_min}',
             bulletColor: _overlayColor(
@@ -2766,9 +2844,9 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     }
 
     // GTR (always shown once enabled; see the Ceiling row comment).
-    if (_showGtr) {
-      final hasGtr =
-          widget.gtrCurve != null && spot.spotIndex < widget.gtrCurve!.length;
+    if (_showGtr && !_metricLines.hidesActive(ComputerMetric.gtr)) {
+      final gtrCurve = widget.gtrCurve;
+      final hasGtr = gtrCurve != null && spot.spotIndex < gtrCurve.length;
       rows.add(
         TooltipRow(
           label: l10n.diveLog_tooltip_gtr,
@@ -2776,7 +2854,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
           // deliberately distinct from every other row's '-' -- pre-existing
           // and test-verified, not something this refactor should change.
           value: formatGtrMinutes(
-            hasGtr ? widget.gtrCurve![spot.spotIndex] : null,
+            hasGtr ? gtrCurve[spot.spotIndex] : null,
             minuteUnit: l10n.units_profileMetric_min,
           ),
           bulletColor: _metricColor(ProfileMetric.gtr),
@@ -2787,7 +2865,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     if (_showGtr) {
       for (final overlay in widget.overlays ?? const <ChartSourceOverlay>[]) {
         final idx = _overlayIndexAt(overlay, point.timestamp);
-        final curve = overlay.analysis?.gtrCurve;
+        final curve = _metricLines.overlayGtr(overlay.analysis);
         if (idx == null || curve == null || idx >= curve.length) continue;
         rows.add(
           TooltipRow(
@@ -2806,7 +2884,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     }
 
     // CNS% (always shown once enabled; see the Ceiling row comment).
-    if (_showCns) {
+    if (_showCns && !_metricLines.hidesActive(ComputerMetric.cns)) {
       final cns = _curveValueAt(widget.cnsCurve, spot.spotIndex);
       rows.add(
         TooltipRow(
@@ -2821,7 +2899,8 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       rows.addAll(
         _overlayCurveRows<double>(
           timestamp: point.timestamp,
-          curveOf: (a) => a.cnsCurve,
+          curveOf: (a) => a.displayCnsCurve,
+          hiddenAs: ComputerMetric.cns,
           color: _metricColor(ProfileMetric.cns),
           label: l10n.diveLog_tooltip_cns,
           formatValue: (v) => '${v.toStringAsFixed(1)}%',
@@ -2862,6 +2941,9 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
         sortedTankIds,
         tankComputerIds,
       );
+      // Named as every other screen of the dive names them, numbered by the
+      // cylinder's own place rather than its place among the pressure lines.
+      final titles = _cylinderNamer.seriesTitles(sortedTankIds);
       for (var i = 0; i < sortedTankIds.length; i++) {
         final tankId = sortedTankIds[i];
         if (!(_showTankPressure[tankId] ?? _showPressure)) continue;
@@ -2877,10 +2959,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                 ? GasColors.forGasMix(tank.gasMix)
                 : _getTankColor(i));
         final tankLabel =
-            DiveProfileChart.tankTooltipLabel(
-              tank,
-              DiveProfileChart.tankDefaultLabel(l10n, tank, i),
-            ) +
+            titles[i] +
             _tankSourceSuffix(
               tankId,
               tankComputerIds,
@@ -2907,7 +2986,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
         rows.addAll([
           TooltipRow(
             label: lateSwitchTooltipLabel(window, l10n),
-            value: lateSwitchTooltipValue(window),
+            value: lateSwitchTooltipValue(window, l10n),
             bulletColor: color,
           ),
           if (delay != null)
@@ -2942,6 +3021,21 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
           ),
       ]);
     }
+
+    // Gas sharing period under the cursor (#5709).
+    rows.addAll([
+      for (final row in gasSharingTooltip(
+        widget.safetyFindings,
+        point.timestamp,
+        l10n: l10n,
+        warn: StatusColors.of(context).warn,
+      ))
+        TooltipRow(
+          label: row.label,
+          value: row.value,
+          bulletColor: row.bulletColor,
+        ),
+    ]);
 
     // Marker info (if touching near a marker)
     if (widget.markers != null && widget.markers!.isNotEmpty) {
@@ -3140,6 +3234,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _showSac = false;
     _showCeiling = false;
     _showDecoStops = false;
+    _showDecoZone = false;
     _showAscentRateColors = false;
     _showAscentRateLine = false;
     _showEvents = false;
@@ -3227,6 +3322,11 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _metricRanges.clear();
     _metricHasData.clear();
     final units = ref.watch(unitFormatterProvider);
+    _cylinderNamer = CylinderNamer.watch(
+      context,
+      ref,
+      widget.tanks ?? const [],
+    );
     final profileMetricColors = ref.watch(
       settingsProvider.select((s) => s.profileMetricColors),
     );
@@ -3265,7 +3365,10 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _showHeartRate = legendState.showHeartRate;
     _showSac = legendState.showSac;
     _showCeiling = legendState.showCeiling;
+    _showDecoZone = legendState.showDecoZone;
     _showDecoStops = legendState.showDecoStops;
+    _decoStopSource = legendState.decoStopSource;
+    _metricSources = legendState;
     _showAscentRateColors = legendState.showAscentRateColors;
     _showAscentRateLine = legendState.showAscentRateLine;
     _showEvents = legendState.showEvents;
@@ -3360,9 +3463,14 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       hasHeartRateData: hasHeartRateData,
       hasSacCurve: widget.sacCurve != null && widget.sacCurve!.isNotEmpty,
       hasCeilingCurve: widget.ceilingCurve != null,
+      hasDecoZone: _hasDecoZone,
       labelCeilingAsCalculated: widget.labelCeilingAsCalculated,
+      hasComputerStopInfo: widget.hasComputerStopInfo,
       hasDecoStopCurve:
           widget.decoStopCurve != null && widget.decoStopCurve!.isNotEmpty,
+      hidesActiveDecoStops: _hidesDecoStops(widget.hasComputerStopInfo),
+      recordedComputerMetrics: widget.recordedComputerMetrics,
+      hiddenActiveComputerMetrics: _metricLines.hiddenActive,
       hasAscentRates: widget.ascentRates != null,
       hasEvents: widget.events?.any((e) => !e.isAnnotation) ?? false,
       hasComputedEvents:
@@ -3460,7 +3568,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             // Chart header with legend and zoom controls (decluttered)
-            if (!widget.depthAndPressureOnly)
+            if (!widget.depthAndPressureOnly && widget.showLegend)
               Row(
                 key: _legendKey,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -3558,24 +3666,48 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
         // arena-winning recognizer so it does not also scroll an enclosing page
         // (the chart lives inside a SingleChildScrollView) and is not fought by
         // fl_chart's own recognizers.
-        void zoomAt(Offset localPosition, double zoomDelta) {
-          if (zoomDelta == 0) return;
-          _activePointerKind = PointerDeviceKind.trackpad;
-          final box = constraints.biggest;
+        //
+        // The window zoomed by [factor] about [localPosition], shared by the
+        // trackpad and the wheel.
+        ChartViewport zoomedAt(Offset localPosition, double factor) {
           final insets = _plotInsets(constraints.maxWidth, units);
           final focal = chartFocalFraction(
             localPosition,
-            box,
+            constraints.biggest,
             left: insets.left,
             right: insets.right,
             top: insets.top,
             bottom: insets.bottom,
           );
-          _viewport = _zoomBy(
-            _viewport,
-            focal.fx,
-            focal.fy,
+          return _zoomBy(_viewport, focal.fx, focal.fy, factor);
+        }
+
+        void zoomAt(Offset localPosition, double zoomDelta) {
+          if (zoomDelta == 0) return;
+          _activePointerKind = PointerDeviceKind.trackpad;
+          _viewport = zoomedAt(
+            localPosition,
             math.pow(2, zoomDelta).toDouble(),
+          );
+        }
+
+        // A zoom that changes nothing (out of the whole dive, in past the
+        // limit) is left to the page, so scrolling the page with the pointer
+        // over an unzoomed chart is not stopped by it (issue #5478).
+        bool zoomWouldAct(Offset localPosition, double factor) =>
+            !zoomedAt(localPosition, factor).sameWindowAs(_viewport);
+
+        // Scroll-to-zoom acts only over the plot; over an axis the scroll
+        // belongs to the page (issue #5478).
+        bool inPlot(Offset localPosition) {
+          final insets = _plotInsets(constraints.maxWidth, units);
+          return chartPlotContains(
+            localPosition,
+            constraints.biggest,
+            left: insets.left,
+            right: insets.right,
+            top: insets.top,
+            bottom: insets.bottom,
           );
         }
 
@@ -3592,7 +3724,12 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                       TrackpadZoomGestureRecognizer
                     >(
                       () => TrackpadZoomGestureRecognizer(debugOwner: this),
-                      (recognizer) => recognizer.onZoom = zoomAt,
+                      (recognizer) => recognizer
+                        ..onZoom = zoomAt
+                        ..claimsGestureAt = inPlot
+                        ..wouldAct = (at, zoomDelta, _) =>
+                            zoomDelta != 0 &&
+                            zoomWouldAct(at, math.pow(2, zoomDelta).toDouble()),
                     ),
             },
             child: Listener(
@@ -3775,20 +3912,23 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
               // TrackpadZoomGestureRecognizer above (it wins the gesture arena so
               // it cannot also scroll the enclosing page).
               onPointerSignal: (event) {
-                if (event is PointerScrollEvent) {
-                  final box = constraints.biggest;
-                  final insets = _plotInsets(constraints.maxWidth, units);
-                  final focal = chartFocalFraction(
-                    event.localPosition,
-                    box,
-                    left: insets.left,
-                    right: insets.right,
-                    top: insets.top,
-                    bottom: insets.bottom,
-                  );
-                  final factor = event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1;
-                  _viewport = _zoomBy(_viewport, focal.fx, focal.fy, factor);
+                // The pinned copy's window is set from outside, so its own
+                // zoom would be put straight back, and its wheel belongs to
+                // the page (PageScrollForwarder).
+                if (event is! PointerScrollEvent ||
+                    widget.viewport != null ||
+                    !inPlot(event.localPosition)) {
+                  return;
                 }
+                final factor = event.scrollDelta.dy < 0 ? 1.1 : 1 / 1.1;
+                if (!zoomWouldAct(event.localPosition, factor)) return;
+                // Claimed, like the trackpad, so the wheel over the plot
+                // zooms without also scrolling the enclosing page.
+                GestureBinding.instance.pointerSignalResolver.register(
+                  event,
+                  (signal) =>
+                      _viewport = zoomedAt(signal.localPosition, factor),
+                );
               },
               onPointerHover: (event) {
                 _activePointerKind = PointerDeviceKind.mouse;
@@ -4146,6 +4286,11 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       identityHashCode(widget.ascentRates),
       identityHashCode(widget.gasSwitches),
       identityHashCode(widget.tanks),
+      widget.onLoop,
+      widget.markStartingCylinder,
+      // A switch before the axis start is drawn at it, and an overlaid
+      // computer can move that start without touching the profile (#5500).
+      bounds.totalMinTime,
       identityHashCode(widget.tankPressures),
       identityHashCode(widget.tankSourceColors),
       widget.emphasizedTankId,
@@ -4159,7 +4304,9 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _analysisSig = _sigOf([
       commonSig,
       identityHashCode(widget.ceilingCurve),
-      identityHashCode(widget.decoStopCurve),
+      identityHashCode(widget.decoZoneCurve),
+      identityHashCode(_activeDecoStops),
+      _metricLines.signature,
       identityHashCode(widget.ndlCurve),
       identityHashCode(widget.ppO2Curve),
       identityHashCode(widget.ppN2Curve),
@@ -4177,6 +4324,9 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       identityHashCode(widget.o2SensorCurves),
       identityHashCode(widget.o2CellMvCurves),
       vpBucket,
+      // The TTS and CNS scales span the overlaid computers' lines too, so an
+      // overlay change rescales the active lines (#5299).
+      identityHashCode(widget.overlays),
       // The buoyancy neutral rule spans the time axis, which an overlaid
       // computer can widen without touching the profile (#4593).
       bounds.totalMinTime,
@@ -4188,7 +4338,13 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       identityHashCode(widget.tankPressures),
       identityHashCode(widget.speciesHighlight),
     ]);
-    _overlaysSig = _sigOf([commonSig, identityHashCode(widget.overlays)]);
+    _overlaysSig = _sigOf([
+      commonSig,
+      identityHashCode(widget.overlays),
+      widget.hasComputerStopInfo,
+      _decoStopSource,
+      _metricLines.signature,
+    ]);
   }
 
   Widget _buildChart(
@@ -4398,10 +4554,11 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
           // Deco stop band, drawn before the ceiling line so the
           // dashed curve stays legible on top of the fill. A
           // fill/band, not a right-axis metric line.
-          final decoStopBand = (_showDecoStops && widget.decoStopCurve != null)
+          final activeStops = _activeDecoStops;
+          final decoStopBand = (_showDecoStops && activeStops != null)
               ? [
                   buildDecoStopBand(
-                    decoStopCurve: widget.decoStopCurve!,
+                    decoStopCurve: activeStops,
                     timestamps: [for (final p in widget.profile) p.timestamp],
                     units: units,
                   ),
@@ -4415,8 +4572,13 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
               ? [_buildCeilingLine(units)]
               : const <LineChartBarData>[];
 
+          // Deco zone (issue #5275), at its real depth like the ceiling.
+          final decoZoneLines = _showDecoZone && _hasDecoZone
+              ? [_buildDecoZoneLine(units)]
+              : const <LineChartBarData>[];
+
           // NDL line (if showing)
-          final ndlLines = (_showNdl && widget.ndlCurve != null)
+          final ndlLines = (_showNdl && _shownNdl != null)
               ? [_buildNdlLine(metricBand)]
               : const <LineChartBarData>[];
 
@@ -4486,17 +4648,17 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
               : const <LineChartBarData>[];
 
           // TTS line (if showing)
-          final ttsLines = (_showTts && widget.ttsCurve != null)
+          final ttsLines = (_showTts && _shownTts != null)
               ? [_buildTtsLine(metricBand)]
               : const <LineChartBarData>[];
 
           // GTR line (if showing)
-          final gtrLines = (_showGtr && widget.gtrCurve != null)
+          final gtrLines = (_showGtr && _shownGtr != null)
               ? [_buildGtrLine(metricBand)]
               : const <LineChartBarData>[];
 
           // CNS% curve (if showing)
-          final cnsLines = (_showCns && widget.cnsCurve != null)
+          final cnsLines = (_showCns && _shownCns != null)
               ? [_buildCnsLine(metricBand)]
               : const <LineChartBarData>[];
 
@@ -4543,6 +4705,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
           return [
             ..._tagAll(decoStopBand, ChartOnlyMetric.decoStop),
             ..._tagAll(ceilingLines, ChartOnlyMetric.ceiling),
+            ..._tagAll(decoZoneLines, ChartOnlyMetric.decoZone),
             ..._tagAll(ndlLines, ProfileRightAxisMetric.ndl),
             ..._tagAll(ppO2Lines, ProfileRightAxisMetric.ppO2),
             ..._tagAll(ppN2Lines, ProfileRightAxisMetric.ppN2),
@@ -4949,6 +5112,13 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                   visibleMinX: visibleMinX,
                   visibleMaxX: visibleMaxX,
                 ),
+                ...gasSharingEdgeLines(
+                  widget.safetyFindings,
+                  warn: StatusColors.of(context).warn,
+                  visibleMinX: visibleMinX,
+                  visibleMaxX: visibleMaxX,
+                  selectedFindingId: widget.selectedSafetyFindingId,
+                ),
                 if (_showCounterdiffusion)
                   ...icdSwitchMarkerLines(
                     widget.counterdiffusion,
@@ -5250,14 +5420,14 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                 // Deco stop focus dot: positioned from the resolved touch
                 // rather than the band's own (sparse) spots -- see
                 // [_decoStopTouchIndex].
-                final decoStopCurve = widget.decoStopCurve;
+                final decoStopCurve = _activeDecoStops;
                 final decoStopTouchIndex =
                     (_showDecoStops &&
                         decoStopCurve != null &&
                         resolvedTouch != null &&
                         resolvedTouch.index < decoStopCurve.length &&
                         // 0 means no deco obligation at that sample (see
-                        // quantizeCeilingToStops) -- without this, hovering a
+                        // decoStopCurveFromStatuses) -- without this, hovering a
                         // no-deco dive drew a stray focus dot pinned to the
                         // surface line at every sample.
                         decoStopCurve[resolvedTouch.index] > 0)
@@ -5286,8 +5456,13 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                 getTooltipColor:
                     widget.tooltipPresentation ==
                         TooltipPresentation.nativeBubble
-                    ? (_) => Theme.of(context).colorScheme.inverseSurface
+                    ? (_) => ChartTooltipColors.background
                     : (_) => Colors.transparent,
+                tooltipBorder:
+                    widget.tooltipPresentation ==
+                        TooltipPresentation.nativeBubble
+                    ? const BorderSide(color: ChartTooltipColors.outline)
+                    : BorderSide.none,
                 getTooltipItems: (touchedSpots) {
                   if (widget.tooltipPresentation !=
                       TooltipPresentation.nativeBubble) {
@@ -5327,12 +5502,12 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                     units: UnitFormatter(ref.read(settingsProvider)),
                     colorScheme: colorScheme,
                   );
-                  final onSurface = colorScheme.onInverseSurface;
-                  final rowStyle = TextStyle(
+                  const onSurface = ChartTooltipColors.text;
+                  const rowStyle = TextStyle(
                     fontFamily: 'RobotoMono',
                     fontSize: 14,
                     color: onSurface,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                    fontFeatures: [FontFeature.tabularFigures()],
                   );
                   // fl_chart tooltips are a single TextSpan tree, so columns
                   // are aligned with monospace padding rather than layout
@@ -5386,7 +5561,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                     if (!identical(touched, depthSpot)) return null;
                     return LineTooltipItem(
                       '', // Empty base text, using children instead.
-                      TextStyle(color: onSurface),
+                      const TextStyle(color: onSurface),
                       children: lines,
                       textAlign: TextAlign.start,
                     );
@@ -5531,8 +5706,8 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
         // (getTouchedSpotIndicator above) because its spots are too sparse
         // to track the cursor continuously within a flat stop level.
         if (_decoStopTouchIndex != null &&
-            widget.decoStopCurve != null &&
-            _decoStopTouchIndex! < widget.decoStopCurve!.length &&
+            _activeDecoStops != null &&
+            _decoStopTouchIndex! < _activeDecoStops!.length &&
             _decoStopTouchIndex! < widget.profile.length)
           Builder(
             builder: (context) {
@@ -5551,7 +5726,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                 return const SizedBox.shrink();
               }
               final t = widget.profile[index].timestamp.toDouble();
-              final dataY = -units.convertDepth(widget.decoStopCurve![index]);
+              final dataY = -units.convertDepth(_activeDecoStops![index]);
               final x =
                   plotInsets.left +
                   (t - visibleMinX) / visibleRangeX * plotWidth;
@@ -5573,6 +5748,21 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                 ),
               );
             },
+          ),
+        // Where the ascent enters the deco zone (issue #5275).
+        if (_showDecoZone && _hasDecoZone && widget.decoZoneEntry != null)
+          Positioned.fill(
+            key: const ValueKey('decoZoneEntryLayer'),
+            child: DecoZoneEntryLayer(
+              seconds: widget.decoZoneEntry!.seconds,
+              depth: units.convertDepth(widget.decoZoneEntry!.depthMeters),
+              color: _metricColor(ProfileMetric.decoZone),
+              insets: plotInsets,
+              visibleMinSeconds: visibleMinX,
+              visibleMaxSeconds: visibleMaxX,
+              visibleMinDepth: visibleMinDepth,
+              visibleMaxDepth: visibleMaxDepth,
+            ),
           ),
         // Annotation dots (#4109): on the depth curve at each annotation's
         // time, tappable for the popup. A Listener layer that lets every
@@ -5971,9 +6161,67 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
             metrics: _overlayMetrics(overlay),
             labelCeilingAsCalculated:
                 overlay.analysis?.computerStopsWithCalculatedCeiling ?? false,
+            hasComputerStopInfo: overlay.analysis?.hasComputerStopInfo,
+            recordedComputerMetrics: overlay.analysis?.recordedComputerMetrics,
           ),
     ];
   }
+
+  /// Whether [stops] is known at [index] and holds no stop there: past the
+  /// NDL, the ascent itself clears the ceiling (#5296). Only for a source
+  /// whose NDL and stops are planned ([ProfileAnalysis.decoIsPlanned]).
+  bool _noStopAt(List<double>? stops, int index) =>
+      stops != null && index < stops.length && stops[index] <= 0;
+
+  /// The active source's deco stops, as drawn.
+  List<double>? get _activeDecoStops =>
+      _hidesDecoStops(widget.hasComputerStopInfo) ? null : widget.decoStopCurve;
+
+  /// An overlaid source's deco stops, as drawn.
+  List<double>? _overlayDecoStops(ChartSourceOverlay overlay) =>
+      _hidesDecoStops(overlay.analysis?.hasComputerStopInfo)
+      ? null
+      : overlay.analysis?.decoStopCurve;
+
+  bool _hidesDecoStops(bool? hasComputerStopInfo) => hidesDecoStops(
+    hasComputerStopInfo: hasComputerStopInfo,
+    decoStopSource: _decoStopSource,
+    others: [
+      widget.hasComputerStopInfo,
+      for (final o in widget.overlays ?? const <ChartSourceOverlay>[])
+        o.analysis?.hasComputerStopInfo,
+    ],
+  );
+
+  /// The computer metric lines shown, for the current sources and overlays.
+  ComputerMetricLines get _metricLines {
+    final memo = _metricLinesMemo;
+    if (memo != null &&
+        identical(memo.state, _metricSources) &&
+        identical(memo.activeRecorded, widget.recordedComputerMetrics) &&
+        identical(_metricLinesOverlays, widget.overlays)) {
+      return memo;
+    }
+    _metricLinesOverlays = widget.overlays;
+    return _metricLinesMemo = ComputerMetricLines(
+      state: _metricSources,
+      activeRecorded: widget.recordedComputerMetrics,
+      overlays: [
+        for (final o in widget.overlays ?? const <ChartSourceOverlay>[])
+          o.analysis,
+      ],
+    );
+  }
+
+  /// The active source's lines, as drawn.
+  List<int?>? get _shownNdl =>
+      _metricLines.hidesActive(ComputerMetric.ndl) ? null : widget.ndlCurve;
+  List<int?>? get _shownTts =>
+      _metricLines.hidesActive(ComputerMetric.tts) ? null : widget.ttsCurve;
+  List<int?>? get _shownGtr =>
+      _metricLines.hidesActive(ComputerMetric.gtr) ? null : widget.gtrCurve;
+  List<double?>? get _shownCns =>
+      _metricLines.hidesActive(ComputerMetric.cns) ? null : widget.cnsCurve;
 
   Set<LegendMetric> _overlayMetrics(ChartSourceOverlay overlay) {
     final analysis = overlay.analysis;
@@ -5982,13 +6230,19 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       LegendMetric.depth,
       if (overlay.points.any((p) => p.temperature != null))
         LegendMetric.temperature,
-      if (has(analysis?.decoStopCurve)) LegendMetric.decoStops,
+      if (has(_overlayDecoStops(overlay))) LegendMetric.decoStops,
       if (analysis?.ceilingCurve.any((c) => c > 0) ?? false)
         LegendMetric.ceiling,
-      if (analysis?.ndlCurve.any((n) => n > 0) ?? false) LegendMetric.ndl,
-      if (has(analysis?.ttsCurve)) LegendMetric.tts,
-      if (analysis?.gtrCurve?.any((g) => g != null) ?? false) LegendMetric.gtr,
-      if (has(analysis?.cnsCurve)) LegendMetric.cns,
+      if (_metricLines
+              .overlayNdl(overlay.analysis)
+              ?.any((n) => n != null && n > 0) ??
+          false)
+        LegendMetric.ndl,
+      if (has(_metricLines.overlayTts(overlay.analysis))) LegendMetric.tts,
+      if (_metricLines.overlayGtr(overlay.analysis)?.any((g) => g != null) ??
+          false)
+        LegendMetric.gtr,
+      if (has(_metricLines.overlayCns(overlay.analysis))) LegendMetric.cns,
       if (has(analysis?.otuCurve)) LegendMetric.otu,
       if (has(analysis?.ppO2Curve)) LegendMetric.ppO2,
       if (has(analysis?.ppN2Curve)) LegendMetric.ppN2,
@@ -6096,7 +6350,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       // Deco stop band, computed for this source specifically (no raw
       // per-point device field carries a stepped stop level).
       if (_showDecoStops) {
-        final decoStopCurve = overlay.analysis?.decoStopCurve;
+        final decoStopCurve = _overlayDecoStops(overlay);
         if (decoStopCurve != null && decoStopCurve.isNotEmpty) {
           lines.add(
             buildDecoStopBand(
@@ -6166,20 +6420,30 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       // computed curve rather than the raw device field.
       if (_showNdl) {
         final maxNdlSeconds = ProfileMetricBands.ndl.fixedMax;
-        final ndlCurve = overlay.analysis?.ndlCurve;
+        final ndlCurve = _metricLines.overlayNdl(overlay.analysis);
         if (ndlCurve != null && ndlCurve.isNotEmpty) {
           final length = math.min(ndlCurve.length, overlay.points.length);
           final spots = <FlSpot>[];
-          for (final i in _decimatedOverlayCurveIndices(
+          void addBreak() {
+            if (spots.isNotEmpty && spots.last != FlSpot.nullSpot) {
+              spots.add(FlSpot.nullSpot);
+            }
+          }
+
+          var previous = -1;
+          for (final i in _gappedOverlayCurveIndices(
             ndlCurve.sublist(0, length),
           )) {
-            if (ndlCurve[i] <= 0) {
-              if (spots.isNotEmpty && spots.last != FlSpot.nullSpot) {
-                spots.add(FlSpot.nullSpot);
-              }
+            if (previous >= 0 && gtrGapBetween(ndlCurve, previous, i)) {
+              addBreak();
+            }
+            previous = i;
+            final value = ndlCurve[i]!;
+            if (value <= 0) {
+              addBreak();
               continue;
             }
-            final ndl = ndlCurve[i].clamp(0, maxNdlSeconds.toInt()).toDouble();
+            final ndl = value.clamp(0, maxNdlSeconds.toInt()).toDouble();
             spots.add(
               FlSpot(
                 overlay.points[i].timestamp.toDouble(),
@@ -6209,21 +6473,28 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       // the computed curve rather than the raw device field.
       if (_showTts) {
         final maxTtsSeconds = _getTtsMaxScale();
-        final ttsCurve = overlay.analysis?.ttsCurve;
+        final ttsCurve = _metricLines.overlayTts(overlay.analysis);
         if (ttsCurve != null && ttsCurve.isNotEmpty) {
           final length = math.min(ttsCurve.length, overlay.points.length);
-          final spots = <FlSpot>[
-            for (final i in _decimatedOverlayCurveIndices(
-              ttsCurve.sublist(0, length),
-            ))
+          final spots = <FlSpot>[];
+          var previous = -1;
+          for (final i in _gappedOverlayCurveIndices(
+            ttsCurve.sublist(0, length),
+          )) {
+            if (previous >= 0 && gtrGapBetween(ttsCurve, previous, i)) {
+              spots.add(FlSpot.nullSpot);
+            }
+            previous = i;
+            spots.add(
               FlSpot(
                 overlay.points[i].timestamp.toDouble(),
                 -band.mapNormalized(
-                  ttsCurve[i].clamp(0, maxTtsSeconds.toInt()).toDouble() /
+                  ttsCurve[i]!.clamp(0, maxTtsSeconds.toInt()).toDouble() /
                       maxTtsSeconds,
                 ),
               ),
-          ];
+            );
+          }
           lines.add(
             LineChartBarData(
               spots: _withFlatSurfaceLeadIn(spots, owner: overlay.points),
@@ -6410,7 +6681,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       // blank on the surface by definition.
       if (_showGtr) {
         final maxGtrSeconds = ProfileMetricBands.gtr.fixedMax;
-        final gtrCurve = overlay.analysis?.gtrCurve;
+        final gtrCurve = _metricLines.overlayGtr(overlay.analysis);
         if (gtrCurve != null && gtrCurve.isNotEmpty) {
           final length = math.min(gtrCurve.length, overlay.points.length);
           final curve = gtrCurve.sublist(0, length);
@@ -6462,16 +6733,15 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
       }
 
       // CNS%, from this source's own computed analysis, on the SAME dynamic
-      // scale as the active CNS% line (_getCnsMaxScale reads the active
-      // widget.cnsCurve, not this overlay's own values) -- otherwise the two
-      // curves would be scaled independently and not be visually comparable
-      // (see _buildCnsLine).
+      // scale as the active CNS% line (_getCnsMaxScale spans every drawn CNS
+      // line) -- otherwise the curves would be scaled independently and not
+      // be visually comparable (see _buildCnsLine).
       if (_showCns) {
         _addOverlayBandLine(
           lines,
           overlay: overlay,
           band: band,
-          curve: overlay.analysis?.cnsCurve,
+          curve: _metricLines.overlayCns(overlay.analysis),
           spec: ProfileMetricBands.cns,
           max: _getCnsMaxScale(),
         );
@@ -6507,7 +6777,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     List<LineChartBarData> lines, {
     required ChartSourceOverlay overlay,
     required MetricBand band,
-    required List<double>? curve,
+    required List<double?>? curve,
     required ProfileMetricBand spec,
     // Overrides the spec's maximum for the metrics scaled to the dive.
     double? max,
@@ -6530,14 +6800,23 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     final length = math.min(curve.length, overlay.points.length);
     final values = curve.sublist(0, length);
 
-    final spots = <FlSpot>[
-      for (final i in _decimatedOverlayCurveIndices(values))
-        if (include == null || include(values[i]))
-          FlSpot(
-            overlay.points[i].timestamp.toDouble(),
-            -band.map(values[i].clamp(min, limit), min, limit),
-          ),
-    ];
+    final spots = <FlSpot>[];
+    var previous = -1;
+    for (final i in _gappedOverlayCurveIndices(values)) {
+      final value = values[i]!;
+      if (include != null && !include(value)) continue;
+      // A gap in the computer's readings breaks the line.
+      if (previous >= 0 && gtrGapBetween(values, previous, i)) {
+        spots.add(FlSpot.nullSpot);
+      }
+      previous = i;
+      spots.add(
+        FlSpot(
+          overlay.points[i].timestamp.toDouble(),
+          -band.map(value.clamp(min, limit), min, limit),
+        ),
+      );
+    }
     // A filtered metric can end up with nothing to draw.
     if (spots.isEmpty) return;
 
@@ -6549,7 +6828,7 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
                 spots,
                 -band.map(
                   _overlaySurfaceValueOf(
-                    values.first,
+                    values.first ?? 0,
                     overlay.points,
                   ).clamp(min, limit),
                   min,
@@ -6752,6 +7031,10 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _showTankPressure,
     _findDepthAtTimestamp,
     ringColor: ringColor,
+    tanks: widget.markStartingCylinder ? widget.tanks : null,
+    diveStart: widget.profile.firstOrNull?.timestamp ?? 0,
+    axisStart: _timeDomain().min,
+    onLoop: widget.onLoop,
   );
 
   /// Find the depth at a given timestamp by interpolating profile data
@@ -6891,14 +7174,24 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     _seriesGetsLeadIn,
   );
 
+  bool get _hasDecoZone => widget.decoZoneCurve?.isNotEmpty ?? false;
+
+  LineChartBarData _buildDecoZoneLine(UnitFormatter units) => buildDecoZoneLine(
+    _metricColor(ProfileMetric.decoZone),
+    units,
+    widget.decoZoneCurve!,
+    widget.profile,
+    _decimatedCurveIndices,
+  );
+
   /// Build NDL (No Decompression Limit) line
   /// NDL values are in seconds; shows time remaining before deco obligation
   LineChartBarData _buildNdlLine(MetricBand band) => buildNdlLine(
     _metricColor(ProfileMetric.ndl),
     band,
-    widget.ndlCurve!,
+    _shownNdl!,
     widget.profile,
-    _decimatedCurveIndices,
+    _gappedCurveIndices,
     _withFlatSurfaceLeadIn,
   );
 
@@ -7429,8 +7722,11 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
   /// [_getGfMaxScale] -- a long/deep technical dive's TTS can genuinely
   /// exceed the usual 60-minute floor.
   double _getTtsMaxScale() {
-    final curve = widget.ttsCurve;
-    if (curve == null || curve.isEmpty) return ProfileMetricBands.tts.fixedMax;
+    final curve = drawnMetricValues(_shownTts, [
+      for (final o in widget.overlays ?? const <ChartSourceOverlay>[])
+        _metricLines.overlayTts(o.analysis),
+    ]);
+    if (curve.isEmpty) return ProfileMetricBands.tts.fixedMax;
     final actualMax = curve.reduce(math.max).toDouble();
     return math.max(actualMax, ProfileMetricBands.tts.fixedMax);
   }
@@ -7440,10 +7736,10 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
   LineChartBarData _buildTtsLine(MetricBand band) => buildTtsLine(
     _metricColor(ProfileMetric.tts),
     band,
-    widget.ttsCurve!,
+    _shownTts!,
     _getTtsMaxScale(),
     widget.profile,
-    _decimatedCurveIndices,
+    _gappedCurveIndices,
     _withFlatSurfaceLeadIn,
     _seriesGetsLeadIn,
   );
@@ -7503,15 +7799,19 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
   LineChartBarData _buildGtrLine(MetricBand band) => buildGtrLine(
     _metricColor(ProfileMetric.gtr),
     band,
-    widget.gtrCurve!,
+    _shownGtr!,
     widget.profile,
     _decimatedNullableCurveIndices,
   );
 
   /// Compute dynamic max scale for CNS curve based on actual data.
   double _getCnsMaxScale() {
-    if (widget.cnsCurve == null || widget.cnsCurve!.isEmpty) return 100.0;
-    final actualMax = widget.cnsCurve!.reduce(math.max);
+    final curve = drawnMetricValues(_shownCns, [
+      for (final o in widget.overlays ?? const <ChartSourceOverlay>[])
+        _metricLines.overlayCns(o.analysis),
+    ]);
+    if (curve.isEmpty) return 100.0;
+    final actualMax = curve.reduce(math.max).toDouble();
     return math.max(actualMax * 1.25, 10.0); // 25% headroom, min 10%
   }
 
@@ -7591,10 +7891,10 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
   LineChartBarData _buildCnsLine(MetricBand band) => buildCnsLine(
     _metricColor(ProfileMetric.cns),
     band,
-    widget.cnsCurve!,
+    _shownCns!,
     _getCnsMaxScale(),
     widget.profile,
-    _decimatedCurveIndices,
+    _gappedCurveIndices,
     _withFlatSurfaceLeadIn,
     _seriesGetsLeadIn,
   );
@@ -7729,6 +8029,17 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
         ),
       );
     }
+    // Gas sharing periods (#5709), under a selected finding like the rest.
+    annotations.addAll(
+      gasSharingBands(
+        widget.safetyFindings,
+        warn: StatusColors.of(context).warn,
+        brightness: Theme.of(context).brightness,
+        visibleMinX: visibleMinX,
+        visibleMaxX: visibleMaxX,
+        selectedFindingId: widget.selectedSafetyFindingId,
+      ),
+    );
     if (_showO2Cells) {
       for (final range in widget.secondaryRanges) {
         final visible = visibleHighlightSpan(
@@ -7842,12 +8153,17 @@ class _DiveProfileChartState extends ConsumerState<DiveProfileChart> {
     // Drop events attributed to a computer that's been toggled off (a null
     // computerId is treated as the primary computer, see _isComputerVisible),
     // and the app's own computed events when that legend toggle is off
-    // (issue #1523).
+    // (issue #1523), or, for its ascent-rate warnings, when the computer's
+    // own ascent flags are all it imported (#5942).
+    final ascentFlagsOnly = _importedAscentWarningsOnly;
     final visibleEvents = computerEvents
         .where(
           (e) =>
               _isComputerVisible(e.computerId) &&
-              (_showComputedEvents || e.source != EventSource.computed),
+              (e.source != EventSource.computed ||
+                  (_showComputedEvents &&
+                      !(ascentFlagsOnly &&
+                          e.eventType == ProfileEventType.ascentRateWarning))),
         )
         .toList();
     if (visibleEvents.isEmpty && annotations.isEmpty) return [];

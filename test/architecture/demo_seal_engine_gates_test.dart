@@ -146,6 +146,12 @@ const _gates = <(String, String, String, _Kind)>[
     _Kind.ensure,
   ),
   (
+    'lib/features/backup/data/services/backup_service_unfinished_copies.dart',
+    'Future<BackupRecord?> _finishCopies(',
+    'backup',
+    _Kind.ensure,
+  ),
+  (
     'lib/features/backup/data/services/backup_service.dart',
     ' exportBackupToPath(',
     'backup',
@@ -159,7 +165,7 @@ const _gates = <(String, String, String, _Kind)>[
   ),
   (
     'lib/features/backup/presentation/providers/backup_providers.dart',
-    'Future<void> _checkDesktopBackup(',
+    'Future<void> checkDesktopBackup(',
     'backup',
     _Kind.quiet,
   ),
@@ -361,6 +367,12 @@ const _gates = <(String, String, String, _Kind)>[
   (
     'lib/features/notifications/data/services/notification_scheduler.dart',
     'Future<void> updateForDocument(',
+    'notifications',
+    _Kind.quiet,
+  ),
+  (
+    'lib/features/notifications/data/services/notification_scheduler.dart',
+    'Future<void> updateFillCardReminders(',
     'notifications',
     _Kind.quiet,
   ),

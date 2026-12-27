@@ -8,13 +8,17 @@ import 'package:submersion/features/dive_planner/domain/entities/plan_segment.da
 import 'package:submersion/features/planner/data/services/plan_slate_pdf_service.dart';
 import 'package:submersion/features/planner/domain/entities/dive_plan.dart'
     as domain;
+import 'package:submersion/features/planner/domain/entities/plan_annotation.dart';
 import 'package:submersion/features/planner/domain/entities/plan_outcome.dart';
 import 'package:submersion/features/planner/domain/services/bailout_solver.dart';
 import 'package:submersion/features/planner/domain/services/contingency_service.dart';
 import 'package:submersion/features/planner/domain/services/plan_engine.dart';
 import 'package:submersion/features/planner/domain/services/range_table_service.dart';
 import 'package:submersion/features/planner/domain/services/schedule_lines.dart';
+import 'package:submersion/features/planner/presentation/widgets/plan_export_files.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
+import 'package:submersion/l10n/arb/app_localizations_de.dart';
+
 import '../../helpers/fake_hosts.dart';
 
 const _air = GasMix(o2: 21);
@@ -62,6 +66,8 @@ final _labels = PlanSlateLabels(
   noStartPressure: 'No start pressure',
   noVolume: 'No size',
   base: 'Base',
+  notes: 'Notes',
+  note: 'Note',
   minutes: (value) => '$value min',
   maxPrefix: 'max',
   noEligibleBailoutGas: (depth, deepestMod) => 'No gas: $depth, $deepestMod',
@@ -139,6 +145,26 @@ void main() {
     final bytes = await _build(_plan(mode: domain.PlanMode.ccr));
     expect(bytes, isNotEmpty);
     expect(String.fromCharCodes(bytes.take(5)), '%PDF-');
+  });
+
+  test('a plan with notes prints them on the slate (#3533)', () async {
+    final plain = await _build(_plan());
+    final noted = await _build(
+      _plan().copyWith(
+        annotations: const [
+          PlanAnnotation(
+            id: 'n-1',
+            runtimeSeconds: 600,
+            depthMeters: 45,
+            tag: 'First T',
+            icon: PlanAnnotationIcon.junction,
+            description: 'Jump left, mark the line',
+          ),
+        ],
+      ),
+    );
+    expect(String.fromCharCodes(noted.take(5)), '%PDF-');
+    expect(noted.length, greaterThan(plain.length));
   });
 
   test('a bailout gas gap renders through the slate (#3961)', () async {
@@ -300,6 +326,8 @@ void main() {
         noStartPressure: '',
         noVolume: '',
         base: '',
+        notes: '',
+        note: '',
         minutes: (value) => '$value Min.',
         maxPrefix: 'max.',
         noEligibleBailoutGas: (depth, deepestMod) => '',
@@ -336,6 +364,28 @@ void main() {
 
     test('a stop with an air break prints the break minutes (#3928)', () {
       expect(cells(airBreakSeconds: 360)[1], '24 (+6)');
+    });
+
+    List<String> airCells({String Function(GasMix gas)? gasName}) {
+      final line = scheduleLines([
+        const PlanScheduleRow(
+          kind: PlanScheduleRowKind.stop,
+          depthMeters: 6,
+          durationSeconds: 60,
+          runtimeSeconds: 60,
+          gasFO2: 0.21,
+          gasFHe: 0,
+        ),
+      ]).single;
+      return gasName == null
+          ? planSlateRuntimeCells(line, units)
+          : planSlateRuntimeCells(line, units, gasName: gasName);
+    }
+
+    test('air prints in the slate language (issue #5744)', () {
+      final de = planSlateLabels(AppLocalizationsDe());
+      expect(airCells(gasName: de.gasName).last, 'Luft');
+      expect(airCells().last, 'Air');
     });
   });
 

@@ -94,7 +94,7 @@ void main() {
   testWidgets('renders a titled section of tagged photos', (tester) async {
     await _pump(tester, entries);
 
-    expect(find.text('Photos (2)'), findsOneWidget);
+    expect(find.text('Media (2)'), findsOneWidget);
     expect(find.byType(MediaThumbnailTile), findsNWidgets(2));
     expect(find.byType(MediaEmptyState), findsNothing);
   });
@@ -104,7 +104,7 @@ void main() {
   ) async {
     await _pump(tester, const [], onTagPhotos: () {}, onAddPhotos: () {});
 
-    expect(find.text('Photos (0)'), findsOneWidget);
+    expect(find.text('Media (0)'), findsOneWidget);
     expect(find.byType(MediaEmptyState), findsOneWidget);
     expect(find.text('Tag photos'), findsOneWidget);
     expect(find.text('Add photos'), findsOneWidget);
@@ -132,6 +132,39 @@ void main() {
 
     expect(tagged, isTrue);
     expect(added, isTrue);
+  });
+
+  // A species page at phone width and large text (issue #5916): the two
+  // actions drop under the title instead of running off the edge.
+  testWidgets('the actions fit a narrow section at 200% text', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _pump(
+      tester,
+      _squares(2),
+      onTagPhotos: () {},
+      onAddPhotos: () {},
+      width: 288,
+    );
+
+    expect(tester.takeException(), isNull);
+    final section = tester.getRect(find.byType(SpeciesPhotosSection));
+    for (final key in ['species_tag_photos', 'species_add_photos']) {
+      final button = tester.getRect(find.byKey(ValueKey(key)));
+      expect(button.left, greaterThanOrEqualTo(section.left), reason: key);
+      expect(button.right, lessThanOrEqualTo(section.right), reason: key);
+    }
+  });
+
+  testWidgets('at full width the actions share the title row', (tester) async {
+    await _pump(tester, _squares(2), onTagPhotos: () {}, onAddPhotos: () {});
+
+    final title = tester.getRect(find.text('Media (2)'));
+    for (final key in ['species_tag_photos', 'species_add_photos']) {
+      final button = tester.getRect(find.byKey(ValueKey(key)));
+      expect(button.center.dy, closeTo(title.center.dy, 12), reason: key);
+      expect(button.left, greaterThan(title.right), reason: key);
+    }
   });
 
   testWidgets('tapping a thumbnail opens the species viewer on that photo', (
@@ -226,11 +259,14 @@ void main() {
     },
   );
 
-  testWidgets('+N is announced as more photos', (tester) async {
+  testWidgets('+N is announced as more photos and videos', (tester) async {
     final semantics = tester.ensureSemantics();
     await _pump(tester, _squares(20), width: 390);
 
-    expect(find.bySemanticsLabel(RegExp('11 more photos')), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(RegExp('11 more photos and videos')),
+      findsOneWidget,
+    );
     semantics.dispose();
   });
 
@@ -243,7 +279,7 @@ void main() {
 
     expect(
       find.bySemanticsLabel(
-        'Species photo, ${_formatDate(tester, date)} · Blue Hole',
+        'Species photo or video, ${_formatDate(tester, date)} · Blue Hole',
       ),
       findsOneWidget,
     );
@@ -364,9 +400,11 @@ void main() {
     await _pump(tester, _squares(20), width: 390);
 
     // Nine tiles shown; the ninth is the "+N" one, announced only as that.
-    expect(find.bySemanticsLabel('Species photo'), findsNWidgets(8));
+    expect(find.bySemanticsLabel('Species photo or video'), findsNWidgets(8));
 
-    tester.semantics.tap(find.semantics.byLabel(RegExp('11 more photos')));
+    tester.semantics.tap(
+      find.semantics.byLabel(RegExp('11 more photos and videos')),
+    );
     await tester.pumpAndSettle();
 
     final viewer = tester.widget<SpeciesPhotoViewerPage>(

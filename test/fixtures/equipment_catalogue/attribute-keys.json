@@ -7,6 +7,14 @@
         "yoke"
       ]
     },
+    "din_thread": {
+      "kind": "choice",
+      "choices": [
+        "g58_200",
+        "g58_300",
+        "m26x2"
+      ]
+    },
     "cold_water_rated": {
       "kind": "flag"
     },
@@ -32,6 +40,14 @@
       "choices": [
         "din",
         "yoke"
+      ]
+    },
+    "din_thread": {
+      "kind": "choice",
+      "choices": [
+        "g58_200",
+        "g58_300",
+        "m26x2"
       ]
     },
     "cold_water_rated": {
@@ -341,6 +357,25 @@
       "kind": "number"
     }
   },
+  "shorts": {
+    "thickness_mm": {
+      "kind": "thickness"
+    },
+    "shorts_type": {
+      "kind": "choice",
+      "choices": [
+        "neoprene",
+        "tech",
+        "board"
+      ]
+    },
+    "buoyancy_kg": {
+      "kind": "number"
+    },
+    "dry_weight_kg": {
+      "kind": "number"
+    }
+  },
   "fins": {
     "heel_type": {
       "kind": "choice",
@@ -459,7 +494,8 @@
       "choices": [
         "wrist",
         "console",
-        "hud"
+        "hud",
+        "naked"
       ]
     },
     "buoyancy_kg": {
@@ -1018,6 +1054,7 @@
       "kind": "number"
     }
   },
+  "fillCard": {},
   "other": {
     "buoyancy_kg": {
       "kind": "number"

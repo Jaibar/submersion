@@ -6,7 +6,6 @@ import 'package:submersion/core/constants/units.dart';
 import 'package:submersion/core/providers/async_value_extensions.dart';
 import 'package:submersion/features/dive_3d/application/site_seascape_providers.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
-import 'package:submersion/features/bathymetry/presentation/bathymetry_labels.dart';
 import 'package:submersion/features/dive_3d/application/spatial_providers.dart';
 import 'package:submersion/features/bathymetry/domain/bathymetry_grid.dart';
 import 'package:submersion/features/dive_3d/domain/spatial/seascape_appearance.dart';
@@ -28,6 +27,9 @@ import 'package:submersion/features/dive_3d/domain/spatial/seascape_playback_con
 import 'package:submersion/features/dive_log/presentation/providers/dive_providers.dart';
 import 'package:submersion/features/nav_track/presentation/providers/nav_track_providers.dart';
 import 'package:submersion/features/site_scape/presentation/path_provenance_chip.dart';
+import 'package:submersion/features/lake_map/presentation/lake_map_availability.dart';
+import 'package:submersion/features/lake_map/presentation/providers/lake_site_providers.dart';
+import 'package:submersion/features/lake_map/presentation/widgets/lake_source_sheet.dart';
 import 'package:submersion/features/site_scape/presentation/site_terrain_pane.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 
@@ -46,6 +48,8 @@ import 'package:submersion/l10n/l10n_extension.dart';
 ///   seascape was one kilometres-wide grid, but the inner detail grid and
 ///   zoom now read it fine, and the standalone scene lacked the detail
 ///   levels, markers and features (#3219).
+///   A site in a lake of the lake pack (issue #5327) goes there directly:
+///   the pane draws it with the lake renderer, whatever the seascape has.
 /// - no site, or one with no coordinates or bathymetry ->
 ///   [_DiveSeascapeStandalone], this page's original
 ///   self-contained implementation (own terrain fetch centered on the
@@ -74,6 +78,33 @@ class SpatialSitePage extends ConsumerWidget {
     if (siteId == null) {
       return _DiveSeascapeStandalone(diveId: diveId);
     }
+    final pane = Scaffold(
+      appBar: AppBar(title: Text(context.l10n.dive3d_spatial_title)),
+      body: SiteTerrainPane(
+        siteId: siteId,
+        playbackContext: DivePlaybackContext(diveId),
+      ),
+    );
+    // A device that cannot draw the lake keeps the rule below: the pane
+    // would fall back to a seascape that may have no data for the dive.
+    if (ref.watch(lakeMapOfferedProvider) &&
+        !ref.watch(lakeRendererUnsupportedProvider)) {
+      final lakeAsync = ref.watch(siteLakeProvider(siteId));
+      if (!lakeAsync.hasSettled) {
+        return Scaffold(
+          appBar: AppBar(title: Text(context.l10n.dive3d_spatial_title)),
+          body: const Center(child: CircularProgressIndicator()),
+        );
+      }
+      // The value kept through a reload (its site or the pack changed):
+      // valueOrNull is null then, and the lake would give way to the
+      // seascape until the reload ends.
+      final lake = lakeAsync.value;
+      // A lake whose terrain could not be loaded keeps the rule below too.
+      if (lake != null && !ref.watch(lakeTerrainUnavailableProvider(lake.id))) {
+        return pane;
+      }
+    }
     // A site that cannot render terrain (no coordinates, or no bathymetry
     // reachable) would leave SiteTerrainPane showing only a message, with
     // no path or timeline at all; the standalone view still shows the
@@ -95,13 +126,7 @@ class SpatialSitePage extends ConsumerWidget {
     if (siteSceneAsync.valueOrNull is! SiteSeascapeReady) {
       return _DiveSeascapeStandalone(diveId: diveId);
     }
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.dive3d_spatial_title)),
-      body: SiteTerrainPane(
-        siteId: siteId,
-        playbackContext: DivePlaybackContext(diveId),
-      ),
-    );
+    return pane;
   }
 }
 
@@ -381,12 +406,13 @@ class _DiveSeascapeStandaloneState
   }
 
   Widget _captions(SpatialSceneResult result) {
-    Widget chip(String text) => Container(
-      margin: const EdgeInsets.only(right: 6, bottom: 6),
+    // A lake pack seafloor caption opens its source sheet (issue #6003).
+    final radius = BorderRadius.circular(6);
+    Widget body(String text) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.8),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: radius,
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -397,6 +423,12 @@ class _DiveSeascapeStandaloneState
         ],
       ),
     );
+    Widget padded(Widget child) => Padding(
+      padding: const EdgeInsets.only(right: 6, bottom: 6),
+      child: child,
+    );
+    Widget chip(String text) => padded(body(text));
+
     // The path caption states provenance: a linked measured route reads as
     // a recorded route, while dead reckoning and the straight-line
     // fallback keep the existing honest "estimated" label. The seafloor
@@ -413,10 +445,16 @@ class _DiveSeascapeStandaloneState
       children: [
         chip(pathLabel),
         if (sourceId != null && resolution != null)
-          chip(
-            context.l10n.dive3d_seascape_seafloorSource(
-              bathymetrySourceDisplayName(sourceId),
-              resolution.round().toString(),
+          padded(
+            LakeSourceCaptionTap(
+              gridId: sourceId,
+              borderRadius: radius,
+              builder: (context, sourceName) => body(
+                context.l10n.dive3d_seascape_seafloorSource(
+                  sourceName,
+                  resolution.round().toString(),
+                ),
+              ),
             ),
           )
         else

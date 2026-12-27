@@ -1,4 +1,4 @@
-import 'package:submersion/core/constants/enums.dart';
+import 'package:submersion/core/constants/app_enums.dart';
 
 export 'package:submersion/core/util/web_link.dart' show parseWebLink;
 
@@ -56,6 +56,13 @@ enum AttributeGroup {
   /// and on the detail page by the Firmware card, never as a spec row.
   firmware,
 
+  /// When the item left the diver's hands (issue #5588): the date it was
+  /// retired, sold or lost, labelled by the status. And where gear they do
+  /// not own came from (issue #3326). Drawn by the Details editor under the
+  /// status, and on the detail page under the status row; no generic
+  /// attribute section renders them.
+  ownership,
+
   /// Written by the app, never by a form: identifiers a feature owns, such
   /// as a cylinder's passport id (issue #2334). No form section renders this
   /// group, and the detail page's spec rows skip it, but an item's save
@@ -92,6 +99,12 @@ enum AttributeDimension {
 const String kWornAsTwinSet = 'twin_set';
 
 /// Stable attribute keys referenced from more than one file.
+/// The `mount_configuration` choice for a rebreather worn at the diver's
+/// side (issue #5785). Here rather than beside `isSidemountRebreather` so the
+/// SQL copy of that test can read it without the gear entities, which the
+/// web database worker must not load.
+const String kSidemountMountChoice = 'sidemount';
+
 abstract final class EquipmentAttrKeys {
   static const size = 'size';
   static const thicknessMm = 'thickness_mm';
@@ -103,12 +116,21 @@ abstract final class EquipmentAttrKeys {
   static const liftCapacityKg = 'lift_capacity_kg';
   static const gloveType = 'glove_type';
   static const sockType = 'sock_type';
+  // Which shorts these are (#5548): only neoprene ones need lead.
+  static const shortsType = 'shorts_type';
   static const weightStyle = 'weight_style';
   static const insulationLevel = 'insulation_level';
   static const fillMaterial = 'fill_material';
   // Whether a vest has its hood attached (issue #3108), read by the buoyancy
   // prior and the diver figure.
   static const hooded = 'hooded';
+  // A regulator's or first stage's yoke or DIN fitting, and for DIN which
+  // thread (issue #5808).
+  static const connection = 'connection';
+  static const dinThread = 'din_thread';
+  // How a rebreather is worn (issue #804): back, chest or sidemount. Read by
+  // the diver figure and by the tank configuration count (issue #5785).
+  static const mountConfiguration = 'mount_configuration';
 
   // The item's colour (issue #2326), read by the diver figure.
   static const color = 'color';
@@ -119,6 +141,10 @@ abstract final class EquipmentAttrKeys {
 
   // Hose kind (issue #1805): LP regulator, HP gauge/transmitter, LPI inflator.
   static const hoseType = 'hose_type';
+
+  // Hose length in metres (issue #1804); the Equipment page sorts by it
+  // (issue #2149).
+  static const hoseLength = 'hose_length_m';
 
   // Cylinder specs (issue #1365): read by the transmitter registry editor.
   static const volumeL = 'volume_l';
@@ -163,10 +189,22 @@ abstract final class EquipmentAttrKeys {
   static const retailer = 'retailer';
   static const productUrl = 'product_url';
 
+  // Ownership (issue #5588): when a retired, sold or lost item left.
+  static const ownershipEndDate = 'ownership_end_date';
+
+  // Where gear the diver does not own came from (issue #3326).
+  static const borrowedFrom = 'borrowed_from';
+
   // Child items (o2Cell, battery).
   static const cellSlot = 'cell_slot';
   static const installedDate = 'installed_date';
   static const rechargeable = 'rechargeable';
+
+  // Fill cards (issue #6093).
+  static const fillCapacity = 'fill_capacity';
+  static const fillGasKind = 'fill_gas_kind';
+  static const otherFillsUsed = 'other_fills_used';
+  static const expiresOn = 'expires_on';
 
   // DPV mission planning (issue #2086). The three existing keys are named
   // here so the planner never spells a raw string; the two tow factors are
@@ -176,6 +214,20 @@ abstract final class EquipmentAttrKeys {
   static const dpvBatteryCapacityWh = 'battery_capacity_wh';
   static const towSpeedFactor = 'tow_speed_factor';
   static const towBurnFactor = 'tow_burn_factor';
+}
+
+/// A curated attribute that only means something while another curated
+/// attribute holds one value: a DIN thread while the connection is DIN
+/// (issue #5808). The editor and the detail page hide it otherwise, and a
+/// save drops it (`dropUnmetDependents`).
+class AttributeDependency {
+  /// The attribute this one depends on.
+  final String key;
+
+  /// The stored choice key [key] must hold.
+  final String value;
+
+  const AttributeDependency({required this.key, required this.value});
 }
 
 class EquipmentAttributeDef {
@@ -198,6 +250,20 @@ class EquipmentAttributeDef {
   /// both units at once (issue #4534).
   final bool dualScale;
 
+  /// Shown and kept only while this holds; null for an attribute that
+  /// stands on its own.
+  final AttributeDependency? shownWhen;
+
+  /// Whether a date may be ahead of today. Most record something that has
+  /// happened (a hydro test, an install) and stop at today; a fill card's
+  /// expiry (issue #6093) is ahead.
+  final bool allowsFutureDate;
+
+  /// Whether a date is a day of the calendar, stored as its midnight in UTC
+  /// so every timezone reads the same day back (issue #6093). The others
+  /// hold the local midnight of the device that wrote them.
+  final bool isCalendarDay;
+
   const EquipmentAttributeDef({
     required this.key,
     required this.kind,
@@ -206,7 +272,25 @@ class EquipmentAttributeDef {
     this.group = AttributeGroup.spec,
     this.metricOnly = false,
     this.dualScale = false,
+    this.shownWhen,
+    this.allowsFutureDate = false,
+    this.isCalendarDay = false,
   });
+
+  /// The local date a [AttributeKind.date] attribute's stored [number] is.
+  DateTime dateOfNumber(double number) {
+    final date = DateTime.fromMillisecondsSinceEpoch(
+      number.round(),
+      isUtc: isCalendarDay,
+    );
+    return isCalendarDay ? DateTime(date.year, date.month, date.day) : date;
+  }
+
+  /// What a [AttributeKind.date] attribute stores for the picked [date].
+  double numberOfDate(DateTime date) =>
+      (isCalendarDay ? DateTime.utc(date.year, date.month, date.day) : date)
+          .millisecondsSinceEpoch
+          .toDouble();
 }
 
 /// Data-driven per-type attribute schema (CertificationLevelCatalog pattern).
@@ -255,6 +339,23 @@ abstract final class EquipmentAttributeCatalog {
       key: EquipmentAttrKeys.productUrl,
       kind: AttributeKind.url,
       group: AttributeGroup.purchase,
+    ),
+  ];
+
+  /// Whose the item is, present for every equipment type: when it left the
+  /// diver's hands (issue #5588), read only while its status says it is
+  /// gone, and where gear they do not own came from (issue #3326), read
+  /// only while its status is Not owned.
+  static const List<EquipmentAttributeDef> ownership = [
+    EquipmentAttributeDef(
+      key: EquipmentAttrKeys.ownershipEndDate,
+      kind: AttributeKind.date,
+      group: AttributeGroup.ownership,
+    ),
+    EquipmentAttributeDef(
+      key: EquipmentAttrKeys.borrowedFrom,
+      kind: AttributeKind.text,
+      group: AttributeGroup.ownership,
     ),
   ];
 
@@ -330,6 +431,7 @@ abstract final class EquipmentAttributeCatalog {
   static const Set<EquipmentType> _noAppearance = {
     EquipmentType.o2Cell,
     EquipmentType.battery,
+    EquipmentType.fillCard,
     EquipmentType.other,
   };
 
@@ -343,13 +445,25 @@ abstract final class EquipmentAttributeCatalog {
     dimension: AttributeDimension.thicknessMm,
   );
 
-  /// How a wrist-or-console device is carried. Shared by the dive computer,
-  /// the instrument family and the compass: one key, one set of translations,
-  /// no chance of the three drifting apart per locale.
+  /// How a wrist-or-console device is carried. Shared by the dive computer
+  /// and the compass; the instrument family uses [_instrumentMount], the same
+  /// key with `naked` added. One key, one set of translations, no chance of
+  /// the three drifting apart per locale.
   static const _mount = EquipmentAttributeDef(
     key: 'mount',
     kind: AttributeKind.choice,
     choiceKeys: ['wrist', 'console', 'hud'],
+  );
+
+  /// The instrument family's Mount: the shared choices plus `naked`, a gauge
+  /// run bare on its high-pressure hose with no boot or console (issue
+  /// #1808). A computer or a compass cannot be carried that way, so only
+  /// instruments offer it. Kept an in-order superset of [_mount], because a
+  /// lookup by key alone ([defFor]) resolves to this list.
+  static const _instrumentMount = EquipmentAttributeDef(
+    key: 'mount',
+    kind: AttributeKind.choice,
+    choiceKeys: ['wrist', 'console', 'hud', 'naked'],
   );
 
   /// How warm the garment is, in the four steps drysuit makers actually
@@ -382,9 +496,23 @@ abstract final class EquipmentAttributeCatalog {
   // regulator's connection, a wing the BCD's lift, a housing the camera's
   // depth rating.
   static const _connection = EquipmentAttributeDef(
-    key: 'connection',
+    key: EquipmentAttrKeys.connection,
     kind: AttributeKind.choice,
     choiceKeys: ['din', 'yoke'],
+  );
+  // Which DIN thread (EN 144-3, issue #5808): G 5/8" for air at 200 bar
+  // (5 threads) or 300 bar (7 threads), or M26x2 for nitrox and oxygen above
+  // 21% O2. The threads do not fit each other, so this is what decides the
+  // cylinder a first stage fits. Shared by a set and its first stage like
+  // [_connection], and meaningless on a yoke fitting.
+  static const _dinThread = EquipmentAttributeDef(
+    key: EquipmentAttrKeys.dinThread,
+    kind: AttributeKind.choice,
+    choiceKeys: ['g58_200', 'g58_300', 'm26x2'],
+    shownWhen: AttributeDependency(
+      key: EquipmentAttrKeys.connection,
+      value: 'din',
+    ),
   );
   static const _coldWaterRated = EquipmentAttributeDef(
     key: 'cold_water_rated',
@@ -557,7 +685,7 @@ abstract final class EquipmentAttributeCatalog {
         ],
       ),
       EquipmentAttributeDef(
-        key: 'mount_configuration',
+        key: EquipmentAttrKeys.mountConfiguration,
         kind: AttributeKind.choice,
         choiceKeys: ['back', 'chest', 'sidemount'],
       ),
@@ -595,6 +723,7 @@ abstract final class EquipmentAttributeCatalog {
     ],
     EquipmentType.regulator: [
       _connection,
+      _dinThread,
       _coldWaterRated,
       _environmentallySealed,
       _lpPorts,
@@ -602,6 +731,7 @@ abstract final class EquipmentAttributeCatalog {
     ],
     EquipmentType.firstStage: [
       _connection,
+      _dinThread,
       _coldWaterRated,
       _environmentallySealed,
       _lpPorts,
@@ -620,7 +750,7 @@ abstract final class EquipmentAttributeCatalog {
       // Stored in metres, shown in cm or inches: hoses are sold as 22" or
       // 56 cm, never as 1.8 ft or 0.56 m (issue #1804).
       EquipmentAttributeDef(
-        key: 'hose_length_m',
+        key: EquipmentAttrKeys.hoseLength,
         kind: AttributeKind.number,
         dimension: AttributeDimension.shortLengthM,
       ),
@@ -756,7 +886,7 @@ abstract final class EquipmentAttributeCatalog {
         kind: AttributeKind.number,
         dimension: AttributeDimension.depthM,
       ),
-      _mount,
+      _instrumentMount,
     ],
     EquipmentType.compass: [
       EquipmentAttributeDef(
@@ -1016,6 +1146,18 @@ abstract final class EquipmentAttributeCatalog {
       ),
       _fillMaterial,
     ],
+    // Shorts (#5548): neoprene shorts are sold by thickness like a suit, and
+    // shorts_type says whether these are neoprene at all, since tech and
+    // board shorts add no lift whatever their fabric's thickness.
+    EquipmentType.shorts: [
+      _size,
+      _thickness,
+      EquipmentAttributeDef(
+        key: EquipmentAttrKeys.shortsType,
+        kind: AttributeKind.choice,
+        choiceKeys: ['neoprene', 'tech', 'board'],
+      ),
+    ],
     EquipmentType.o2Cell: [
       EquipmentAttributeDef(
         key: EquipmentAttrKeys.cellSlot,
@@ -1047,16 +1189,50 @@ abstract final class EquipmentAttributeCatalog {
         kind: AttributeKind.flag,
       ),
     ],
+    EquipmentType.fillCard: [
+      EquipmentAttributeDef(
+        key: EquipmentAttrKeys.fillCapacity,
+        kind: AttributeKind.number,
+      ),
+      // The options are FillGasKind's names.
+      EquipmentAttributeDef(
+        key: EquipmentAttrKeys.fillGasKind,
+        kind: AttributeKind.choice,
+        choiceKeys: ['air', 'nitrox', 'trimix', 'any'],
+      ),
+      EquipmentAttributeDef(
+        key: EquipmentAttrKeys.otherFillsUsed,
+        kind: AttributeKind.number,
+      ),
+      EquipmentAttributeDef(
+        key: EquipmentAttrKeys.expiresOn,
+        kind: AttributeKind.date,
+        allowsFutureDate: true,
+        isCalendarDay: true,
+      ),
+    ],
     EquipmentType.other: [],
   };
 
+  /// Universal attributes a fill card (issue #6093) has no use for: it never
+  /// goes in the water.
+  static const Set<String> _notOnFillCards = {
+    EquipmentAttrKeys.buoyancyKg,
+    EquipmentAttrKeys.dryWeightKg,
+  };
+
   /// Curated attributes for [type]: type-specific first, then universal,
-  /// then the purchase record, then the item's appearance. Consumers that
-  /// render one block at a time filter on [EquipmentAttributeDef.group].
+  /// then the purchase record and its end, then the item's appearance.
+  /// Consumers that render one block at a time filter on
+  /// [EquipmentAttributeDef.group].
   static List<EquipmentAttributeDef> attributesFor(EquipmentType type) => [
     ...(_byType[type] ?? const []),
-    ...universal,
+    if (type == EquipmentType.fillCard)
+      ...universal.where((d) => !_notOnFillCards.contains(d.key))
+    else
+      ...universal,
     ...purchase,
+    ...ownership,
     if (!_noAppearance.contains(type)) ...appearance,
     if (firmwareTypes.contains(type)) ...firmware,
   ];
@@ -1074,8 +1250,13 @@ abstract final class EquipmentAttributeCatalog {
       for (final def in defs) def.key: def,
     for (final def in universal) def.key: def,
     for (final def in purchase) def.key: def,
+    for (final def in ownership) def.key: def,
     for (final def in appearance) def.key: def,
     for (final def in firmware) def.key: def,
+    // Three types offer Mount through two definitions; the key-only lookup
+    // must see every choice any type offers, not whichever type the loop
+    // met last.
+    _instrumentMount.key: _instrumentMount,
   };
 
   /// Definition for a curated key, or null for unknown/custom keys.

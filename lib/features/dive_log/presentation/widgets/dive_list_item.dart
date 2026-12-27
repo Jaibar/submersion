@@ -8,6 +8,8 @@ import 'package:submersion/features/dive_log/domain/entities/dive_summary.dart';
 import 'package:submersion/features/dive_log/presentation/pages/dive_list_page.dart'
     show DiveListTile;
 import 'package:submersion/features/dive_log/presentation/formatters/dive_type_label_resolver.dart';
+import 'package:submersion/features/dive_log/presentation/providers/dive_providers.dart'
+    show diveSurfaceIntervalsProvider;
 import 'package:submersion/features/dive_log/presentation/providers/view_config_providers.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/compact_dive_list_tile.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
@@ -76,6 +78,10 @@ class DiveListItem extends ConsumerWidget {
   /// the same reason as the resolvers above.
   final DiveTypeListVisibilityPredicate diveTypeListVisibilityPredicate;
 
+  /// Sorts each dive's type badges into the diver's own order of dive types
+  /// (issue #5418). Required for the same reason as the resolvers above.
+  final DiveTypeIdOrder diveTypeIdOrder;
+
   const DiveListItem({
     super.key,
     required this.summary,
@@ -83,6 +89,7 @@ class DiveListItem extends ConsumerWidget {
     required this.diveTypeLabelResolver,
     required this.diveTypeShortLabelResolver,
     required this.diveTypeListVisibilityPredicate,
+    required this.diveTypeIdOrder,
     this.fullDive,
     this.colorValue,
     this.minValueInList,
@@ -108,6 +115,24 @@ class DiveListItem extends ConsumerWidget {
     return defaultField;
   }
 
+  /// [fullDive] carrying the surface interval the dive page shows, when the
+  /// card has a Surface Interval slot among [fields] and nothing is stored:
+  /// the gap from the previous dive, from the same whole-log map the dive
+  /// table reads (issue #5999 follow-up). Any other card leaves the map
+  /// unread, so it costs a list nothing.
+  Dive? _withSurfaceInterval(WidgetRef ref, Iterable<DiveField> fields) {
+    final dive = fullDive;
+    if (dive == null ||
+        dive.surfaceInterval != null ||
+        !fields.contains(DiveField.surfaceInterval)) {
+      return dive;
+    }
+    final interval = ref.watch(
+      diveSurfaceIntervalsProvider.select((a) => a.value?[dive.id]),
+    );
+    return interval == null ? dive : dive.copyWith(surfaceInterval: interval);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final ListViewMode viewMode =
@@ -118,6 +143,9 @@ class DiveListItem extends ConsumerWidget {
     switch (viewMode) {
       case ListViewMode.compact:
         final slots = ref.watch(compactCardConfigProvider).slots;
+        final cardDive = _withSurfaceInterval(ref, [
+          for (final slot in slots) slot.field,
+        ]);
         return CompactDiveListTile(
           diveId: summary.id,
           diveNumber: diveNumber,
@@ -136,7 +164,7 @@ class DiveListItem extends ConsumerWidget {
           gradientStartColor: gradientStartColor,
           gradientEndColor: gradientEndColor,
           summary: summary,
-          fullDive: fullDive,
+          fullDive: cardDive,
           titleField: _slotField(slots, 'title', DiveField.siteName),
           dateField: _slotField(slots, 'date', DiveField.dateTime),
           stat1Field: _slotField(slots, 'stat1', DiveField.maxDepth),
@@ -144,11 +172,19 @@ class DiveListItem extends ConsumerWidget {
           diveTypeLabelResolver: diveTypeLabelResolver,
           diveTypeShortLabelResolver: diveTypeShortLabelResolver,
           diveTypeListVisibilityPredicate: diveTypeListVisibilityPredicate,
+          diveTypeIdOrder: diveTypeIdOrder,
           onTap: onTap,
         );
       case ListViewMode.detailed:
       case ListViewMode.dense:
       case ListViewMode.table:
+        // DiveListTile draws the detailed card config in every one of these
+        // modes.
+        final config = ref.watch(detailedCardConfigProvider);
+        final cardDive = _withSurfaceInterval(ref, [
+          for (final slot in config.slots) slot.field,
+          ...config.extraFields,
+        ]);
         return DiveListTile(
           diveId: summary.id,
           diveNumber: diveNumber,
@@ -176,10 +212,11 @@ class DiveListItem extends ConsumerWidget {
           margin: margin,
           onTap: onTap,
           summary: summary,
-          fullDive: fullDive,
+          fullDive: cardDive,
           diveTypeLabelResolver: diveTypeLabelResolver,
           diveTypeShortLabelResolver: diveTypeShortLabelResolver,
           diveTypeListVisibilityPredicate: diveTypeListVisibilityPredicate,
+          diveTypeIdOrder: diveTypeIdOrder,
         );
     }
   }

@@ -6,6 +6,9 @@ import 'package:submersion/features/cylinder_passports/presentation/utils/write_
 import 'package:submersion/features/cylinder_passports/data/repositories/cylinder_fill_repository.dart';
 import 'package:submersion/features/cylinder_passports/presentation/providers/cylinder_passport_providers.dart';
 import 'package:submersion/features/dive_computer/presentation/editing/dive_computer_settings_sitting.dart';
+import 'package:submersion/features/dive_computer/presentation/editing/dive_computer_stand_in_sitting.dart';
+import 'package:submersion/features/dive_computer/presentation/providers/sidemount_stand_in_providers.dart';
+import 'package:submersion/features/dive_computer/presentation/widgets/stand_in_sweep_offer.dart';
 import 'package:submersion/features/dive_computer/presentation/providers/clock_sync_providers.dart';
 import 'package:submersion/features/divers/presentation/providers/diver_providers.dart';
 import 'package:submersion/features/documents/domain/entities/document.dart';
@@ -21,6 +24,7 @@ import 'package:submersion/features/equipment/presentation/editing/gear_item_che
 import 'package:submersion/features/equipment/presentation/editing/gear_item_components_sitting.dart';
 import 'package:submersion/features/equipment/presentation/editing/gear_item_edit_fields.dart';
 import 'package:submersion/features/equipment/presentation/editing/gear_item_fills_sitting.dart';
+import 'package:submersion/features/equipment/presentation/editing/gear_item_first_stage_sitting.dart';
 import 'package:submersion/features/equipment/presentation/editing/gear_item_findings_sitting.dart';
 import 'package:submersion/features/equipment/presentation/editing/gear_item_header_editor.dart';
 import 'package:submersion/features/equipment/presentation/editing/gear_item_location_sitting.dart';
@@ -81,6 +85,7 @@ mixin GearItemSittingHost<W extends ConsumerStatefulWidget>
     final container = ProviderScope.containerOf(context, listen: false);
     // Read now: the sitting ends with the Save.
     final clockSync = heldClockSync(session);
+    final standInOffer = standInSweepOffer(session);
     final changedCards = session.changedCardIds;
     final loggedFills = newFillsOf(session);
     // A failed write takes back what the media write did outside the
@@ -119,6 +124,24 @@ mixin GearItemSittingHost<W extends ConsumerStatefulWidget>
         'offer the logged fill for its tag',
       );
     }
+    // A computer's sidemount stand-in setting just turned on offers to fix
+    // the dives already downloaded from it (issue #5484), once it is saved.
+    if (standInOffer != null && mounted) {
+      final sweep = ref.read(sidemountStandInSweepProvider);
+      logFailure(
+        offerStandInSweep(
+          context,
+          count: () => sweep.countQualifying(
+            standInOffer.computerId,
+            standInOffer.setting,
+          ),
+          apply: () =>
+              sweep.apply(standInOffer.computerId, standInOffer.setting),
+        ),
+        GearItemSittingHost,
+        'offer the sidemount stand-in sweep',
+      );
+    }
     afterGearItemSave(
       container,
       equipmentId: session.stored.id,
@@ -134,6 +157,8 @@ mixin GearItemSittingHost<W extends ConsumerStatefulWidget>
     if (changedCards.any(_serviceCards.contains)) {
       await rereadServiceClockSnapshot(container, session.stored.id);
     }
+    // The same for the first stages it changed (issue #5807).
+    await rereadFirstStages(session, container);
   }
 
   /// Offers to write the stored fill [fillId] (and its twin partner's) to
@@ -191,13 +216,17 @@ void loadGearItemSitting(
   );
   // The photos, the older linked files and the check-ins' photos are
   // written with the container's readers, which outlive the page.
-  final writers = SittingMediaWriters.forEquipment(container.read);
+  final writers = SittingMediaWriters.forEquipment(
+    container.read,
+    equipmentId: session.stored.id,
+  );
   holdSittingMedia(session, writers, cardId: GearItemCardId.photos.name);
   holdLegacyFiles(session, writers);
   holdCheckIns(session, writers);
   gearItemCheckInsList.load(session);
   holdFindingDismissals(session, container.read);
   holdGearItemComponents(session, container.read);
+  holdFirstStageWriter(session, container.read);
   gearItemTripsList.load(session);
   loadGearItemFills(session);
   gearItemDivePhotosList.load(session);

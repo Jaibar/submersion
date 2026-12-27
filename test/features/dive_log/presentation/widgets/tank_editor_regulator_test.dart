@@ -14,6 +14,7 @@ import 'package:submersion/features/equipment/domain/constants/equipment_attribu
 import 'package:submersion/features/equipment/domain/entities/equipment_attribute.dart';
 import 'package:submersion/features/equipment/domain/entities/equipment_item.dart';
 import 'package:submersion/features/equipment/presentation/providers/equipment_providers.dart';
+import 'package:submersion/features/equipment/presentation/providers/not_owned_gear_provider.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:submersion/features/tank_presets/domain/entities/tank_preset_entity.dart';
 import 'package:submersion/features/tank_presets/presentation/providers/tank_preset_providers.dart';
@@ -58,6 +59,7 @@ Future<void> _pump(
   DiveTank tank = const DiveTank(id: 'tank-1'),
   void Function(DiveTank)? onChanged,
   EquipmentRepository? repository,
+  AppSettings settings = const AppSettings(),
 }) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
@@ -69,7 +71,7 @@ Future<void> _pump(
     ProviderScope(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
-        settingsProvider.overrideWith((ref) => MockSettingsNotifier()),
+        settingsProvider.overrideWith((ref) => MockSettingsNotifier(settings)),
         currentDiverIdProvider.overrideWith(
           (ref) => MockCurrentDiverIdNotifier(),
         ),
@@ -87,6 +89,13 @@ Future<void> _pump(
           return equipment.where((e) => e.isFitted).toList();
         }),
         allEquipmentProvider.overrideWith((ref) async => equipment),
+        notOwnedGearProvider.overrideWith(
+          (ref, _) async => [
+            for (final e in equipment)
+              if (e.isRental && !e.isActive)
+                (item: e, dives: 0, lastDive: null),
+          ],
+        ),
         if (repository != null)
           equipmentRepositoryProvider.overrideWithValue(repository),
       ].cast(),
@@ -300,6 +309,90 @@ void main() {
         label.indexOf('ID Right'),
         lessThan(label.indexOf('Apeks XTX50 Tungsten')),
       );
+    });
+  });
+
+  group('regulators not owned (#3326)', () {
+    const rental = EquipmentItem(
+      id: 'reg-rental',
+      name: 'Shop reg',
+      type: EquipmentType.regulator,
+      status: EquipmentStatus.rental,
+      isActive: false,
+    );
+    final rentalOption = find.textContaining(
+      'Shop reg · Not owned',
+      findRichText: true,
+    );
+
+    testWidgets('follow the diver\'s own, and are not created here', (
+      tester,
+    ) async {
+      DiveTank? changed;
+      await _pump(
+        tester,
+        equipment: const [rental, _apeks],
+        onChanged: (tank) => changed = tank,
+      );
+      await _openRegulatorPicker(tester);
+
+      expect(
+        tester.getTopLeft(rentalOption.last).dy,
+        greaterThan(tester.getTopLeft(find.text('Apeks XTX').last).dy),
+      );
+      expect(find.text("Add gear you don't own"), findsNothing);
+      await tester.tap(rentalOption.last);
+      await tester.pumpAndSettle();
+      expect(changed?.regulatorEquipmentId, 'reg-rental');
+    });
+
+    testWidgets('one kept with the diver\'s gear is among it, and marked', (
+      tester,
+    ) async {
+      await _pump(
+        tester,
+        equipment: [
+          rental,
+          rental.copyWith(id: 'reg-kept', name: 'Club reg', isActive: true),
+          _apeks,
+        ],
+      );
+      await _openRegulatorPicker(tester);
+
+      final kept = find.textContaining(
+        'Club reg · Not owned',
+        findRichText: true,
+      );
+      expect(kept.hitTestable(), findsOneWidget);
+      expect(
+        tester.getTopLeft(kept.last).dy,
+        lessThan(tester.getTopLeft(rentalOption.last).dy),
+      );
+    });
+
+    testWidgets('are offered to a diver who owns none', (tester) async {
+      await _pump(tester, equipment: const [rental]);
+      await _openRegulatorPicker(tester);
+      expect(rentalOption.hitTestable(), findsOneWidget);
+    });
+
+    testWidgets('one already chosen reads its name', (tester) async {
+      await _pump(
+        tester,
+        equipment: const [_apeks, rental],
+        tank: const DiveTank(id: 'tank-1', regulatorEquipmentId: 'reg-rental'),
+      );
+      expect(rentalOption, findsOneWidget);
+      expect(find.text('None'), findsNothing);
+    });
+
+    testWidgets('one can be added as a second regulator', (tester) async {
+      await _pump(
+        tester,
+        equipment: const [_apeks, rental],
+        tank: const DiveTank(id: 'tank-1', regulatorEquipmentId: 'reg-a'),
+      );
+      expect(find.byKey(const Key('tank-add-regulator')), findsOneWidget);
     });
   });
 
@@ -633,6 +726,45 @@ void main() {
       await tester.tap(find.text(label).last);
       await tester.pumpAndSettle();
     }
+
+    // Issue #5569: a diver who swaps regulators often wants the field left
+    // empty, as a reminder to pick the right one.
+    testWidgets('with suggestions off, a preset leaves the regulator empty', (
+      tester,
+    ) async {
+      final repository = _LastRegulators(const ['reg-a']);
+      DiveTank? changed;
+      await _pump(
+        tester,
+        equipment: const [_apeks],
+        repository: repository,
+        settings: const AppSettings(suggestRegulatorFromLastDive: false),
+        onChanged: (t) => changed = t,
+      );
+
+      await pickPreset(tester, 'AL80');
+
+      expect(repository.diverIds, isEmpty);
+      expect(changed?.regulatorIds ?? const <String>[], isEmpty);
+    });
+
+    testWidgets('with suggestions off, a preset keeps a chosen regulator', (
+      tester,
+    ) async {
+      DiveTank? changed;
+      await _pump(
+        tester,
+        equipment: const [_apeks, _reg2],
+        tank: const DiveTank(id: 'tank-1', regulatorEquipmentId: 'reg-b'),
+        repository: _LastRegulators(const ['reg-a']),
+        settings: const AppSettings(suggestRegulatorFromLastDive: false),
+        onChanged: (t) => changed = t,
+      );
+
+      await pickPreset(tester, 'AL80');
+
+      expect(changed?.regulatorIds, ['reg-b']);
+    });
 
     testWidgets('looks up only the active diver\'s dives', (tester) async {
       final repository = _LastRegulators(const ['reg-a']);

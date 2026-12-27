@@ -112,6 +112,27 @@ void main() {
     });
   });
 
+  test('cylinders print in gas order, numbered in it (issue #5806)', () async {
+    final text = pdfVisibleText(
+      await render(
+        dive.copyWith(
+          tanks: const [
+            DiveTank(id: 't1', gasMix: GasMix(o2: 50)),
+            DiveTank(id: 't2', gasMix: GasMix(o2: 18, he: 45), order: 1),
+          ],
+        ),
+      ),
+    );
+    final printed = [
+      'Cylinder 1',
+      'Tx 18/45',
+      'Cylinder 2',
+      'EAN50',
+    ].map(text.indexOf).toList();
+    expect(printed, isNot(contains(-1)), reason: text);
+    expect(printed, [...printed]..sort());
+  });
+
   // #2056: notes taller than one page body threw "Widget won't fit into the
   // page" and failed the whole export. A pw.Text only breaks across pages
   // when it is built with TextOverflow.span.
@@ -300,6 +321,14 @@ void main() {
       expect(text, contains('Wind'));
       expect(text, contains('74%'));
       expect(text, contains('Swell'));
+    });
+
+    test('renders a swell band pick as its range (#5197)', () async {
+      final banded = dive.copyWith(swellMinMeters: 0.5, swellMaxMeters: 1.25);
+
+      final text = pdfVisibleText(await render(banded));
+      expect(text, contains('Swell'));
+      expect(text, contains('0.5-1.25 m'));
     });
 
     test('renders custom fields, which the legacy layout carried', () async {

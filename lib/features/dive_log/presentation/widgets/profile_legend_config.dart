@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:submersion/core/constants/profile_metrics.dart';
 
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/computer_metric_visibility.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/right_axis_metric_menu.dart';
 
 /// A metric an overlaid source can draw its own trace of, alongside the
@@ -48,12 +49,20 @@ class LegendOverlaySource {
   /// calculated, so its ceiling entry says so (issue #2552).
   final bool labelCeilingAsCalculated;
 
+  /// See [ProfileLegendConfig.hasComputerStopInfo].
+  final bool? hasComputerStopInfo;
+
+  /// See [ProfileLegendConfig.recordedComputerMetrics].
+  final Set<ComputerMetric>? recordedComputerMetrics;
+
   const LegendOverlaySource({
     required this.name,
     required this.metrics,
     this.tintByMetric = true,
     this.color = Colors.transparent,
     this.labelCeilingAsCalculated = false,
+    this.hasComputerStopInfo,
+    this.recordedComputerMetrics,
   });
 }
 
@@ -74,10 +83,38 @@ class ProfileLegendConfig {
   final bool hasSacCurve;
   final bool hasCeilingCurve;
 
+  /// The dive owed deco, so the deco zone line can be offered (#5275).
+  final bool hasDecoZone;
+
   /// The active source's band is the computer's stops while its ceiling line
   /// is calculated, so the ceiling is named "Ceiling (calc)" (issue #2552).
   final bool labelCeilingAsCalculated;
+
+  /// Whether the active source says which stops its computer asked for; null
+  /// when unknown.
+  final bool? hasComputerStopInfo;
+
+  /// Whether the deco stops can be switched to the computer (#5288).
+  bool get canUseComputerDecoStops =>
+      (hasComputerStopInfo ?? true) ||
+      overlays.any((o) => o.hasComputerStopInfo ?? false);
   final bool hasDecoStopCurve;
+
+  /// The active source's stops are left out of the chart (#5288).
+  final bool hidesActiveDecoStops;
+
+  /// The lines the active source's computer recorded; null when unknown.
+  final Set<ComputerMetric>? recordedComputerMetrics;
+
+  /// The active source's lines left out of the chart (#5299).
+  final Set<ComputerMetric> hiddenActiveComputerMetrics;
+
+  /// Whether [metric] can be switched to the computer (#5299).
+  bool canUseComputer(ComputerMetric metric) => canUseComputerMetric(
+    metric,
+    recorded: recordedComputerMetrics,
+    others: [for (final o in overlays) o.recordedComputerMetrics],
+  );
   final bool hasAscentRates;
   final bool hasEvents;
 
@@ -184,8 +221,13 @@ class ProfileLegendConfig {
     this.hasHeartRateData = false,
     this.hasSacCurve = false,
     this.hasCeilingCurve = false,
+    this.hasDecoZone = false,
     this.labelCeilingAsCalculated = false,
+    this.hasComputerStopInfo,
     this.hasDecoStopCurve = false,
+    this.hidesActiveDecoStops = false,
+    this.recordedComputerMetrics,
+    this.hiddenActiveComputerMetrics = const {},
     this.hasAscentRates = false,
     this.hasEvents = false,
     this.hasComputedEvents = false,
@@ -239,6 +281,7 @@ class ProfileLegendConfig {
   /// Whether any secondary toggles should be shown
   bool get hasSecondaryToggles =>
       hasCeilingCurve ||
+      hasDecoZone ||
       hasDecoStopCurve ||
       hasHeartRateData ||
       hasSacCurve ||

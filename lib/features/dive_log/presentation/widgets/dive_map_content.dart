@@ -4,14 +4,13 @@ import 'package:flutter_map_marker_cluster/flutter_map_marker_cluster.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
+import 'package:submersion/features/maps/presentation/widgets/submersion_map_layers.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_providers.dart';
 import 'package:submersion/features/dive_sites/data/repositories/site_repository_impl.dart';
 import 'package:submersion/features/dive_sites/domain/entities/dive_site.dart';
-import 'package:submersion/features/maps/data/services/tile_cache_service.dart';
-import 'package:submersion/features/maps/presentation/providers/map_tile_providers.dart';
 import 'package:submersion/features/maps/domain/entities/heat_map_point.dart';
 import 'package:submersion/features/maps/presentation/providers/heat_map_providers.dart';
 import 'package:submersion/features/maps/presentation/widgets/heat_map_controls.dart';
@@ -184,7 +183,7 @@ class _DiveMapContentState extends ConsumerState<DiveMapContent>
                 children: [
                   const HeatMapToggleButton(),
                   IconButton(
-                    icon: const Icon(Icons.zoom_out_map, size: 20),
+                    icon: const Icon(kFitAllIcon, size: 20),
                     tooltip: context.l10n.diveLog_map_tooltip_fitAllSites,
                     onPressed: () => _camera.fitAll(
                       _sitePoints(sitesWithCounts.map((s) => s.site)),
@@ -286,14 +285,7 @@ class _DiveMapContentState extends ConsumerState<DiveMapContent>
               cameraConstraint: worldMapCameraConstraint,
             ),
             children: [
-              TileLayer(
-                urlTemplate: ref.watch(mapTileUrlProvider),
-                userAgentPackageName: 'app.submersion',
-                maxZoom: ref.watch(mapTileMaxZoomProvider),
-                tileProvider: TileCacheService.instance.tileProviderFor(
-                  urlTemplate: ref.watch(mapTileUrlProvider),
-                ),
-              ),
+              const SubmersionMapLayers(overlays: MapOverlayScope.all),
               // Markers layer - shows sites with dives
               WorldWrappedMarkerClusterLayer(
                 options: MarkerClusterLayerOptions(
@@ -354,7 +346,7 @@ class _DiveMapContentState extends ConsumerState<DiveMapContent>
                 ),
               // The device, once Show my location has found it (#4808).
               const MyLocationLayer(),
-              const MapAttribution(),
+              const MapAttribution(clearOfFab: true),
             ],
           ),
         ),

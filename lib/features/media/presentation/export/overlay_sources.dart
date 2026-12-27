@@ -9,7 +9,11 @@ import 'package:submersion/features/marine_life/presentation/providers/species_p
 import 'package:submersion/features/marine_life/presentation/species_display.dart';
 import 'package:submersion/features/media/domain/entities/media_dive_window.dart';
 import 'package:submersion/features/media/domain/entities/media_item.dart';
+import 'package:submersion/features/media/presentation/export/exported_diver_reading.dart';
 import 'package:submersion/features/media/presentation/export/overlay_timeline_builder.dart';
+import 'package:submersion/features/media/presentation/providers/media_people_providers.dart';
+import 'package:submersion/features/species_id/presentation/providers/diver_providers.dart';
+import 'package:submersion/features/species_id/presentation/providers/video_diver_providers.dart';
 import 'package:submersion/features/media/presentation/providers/perdix_resolver_provider.dart';
 import 'package:submersion/features/media/presentation/providers/species_media_providers.dart';
 import 'package:submersion/features/species_id/domain/entities/media_identification.dart';
@@ -24,6 +28,7 @@ import 'package:submersion/features/species_id/domain/entities/label_mode.dart';
 import 'package:submersion/features/species_id/domain/services/track_labels.dart';
 import 'package:submersion/features/media/presentation/providers/color_correction_providers.dart';
 import 'package:submersion/features/media/presentation/providers/media_providers.dart';
+import 'package:submersion/features/species_id/domain/entities/pack_names.dart';
 
 final _log = LoggerService.forClass(OverlaySources);
 
@@ -39,6 +44,14 @@ typedef OverlaySourcesReader =
       AppLocalizations l10n,
     );
 
+/// The dive [item] is drawn over: the one its enrichment is for, which is
+/// the dive it is shown on (issue #5272: a photo can be on several), else
+/// its first dive.
+String? overlayDiveOf(MediaItem item) {
+  final enriched = item.enrichment?.diveId;
+  return enriched != null && enriched.isNotEmpty ? enriched : item.diveId;
+}
+
 /// [enrichedDives], shared across one gathering (a sheet's reads, an
 /// export), keeps a dive's media from being worked out once per item.
 Future<OverlaySources> readOverlaySources(
@@ -49,7 +62,7 @@ Future<OverlaySources> readOverlaySources(
   Set<String>? enrichedDives,
 }) async {
   final units = ref.read(unitFormatterProvider).settings;
-  final diveId = item.diveId;
+  final diveId = overlayDiveOf(item);
   // A library row comes without its enrichment; the viewer reads the
   // stored one, or works it out for the dive, and so does the export.
   final enrichment = await resolveEnrichment(
@@ -95,6 +108,7 @@ Future<OverlaySources> readOverlaySources(
   var species = const <MediaIdentification>[];
   var unconfirmed = const <String>{};
   var names = const <String, String>{};
+  var packNames = PackNames.empty;
   int? scannedMs, videoMs;
   var analysed = false;
   if (marineLifeLabelsShown) {
@@ -107,6 +121,8 @@ Future<OverlaySources> readOverlaySources(
           const [];
       final allSpecies =
           await _readOnce(ref, allSpeciesProvider.future) ?? const [];
+      packNames =
+          await _readOnce(ref, packNamesProvider.future) ?? PackNames.empty;
       final byId = {for (final s in allSpecies) s.id: s};
       species = decisionsAsShown(found, [
         for (final chip in chips)
@@ -157,6 +173,20 @@ Future<OverlaySources> readOverlaySources(
     }
   }
 
+  // The divers named in it (issue #5887): saved tags only, as species.
+  final divers = await readExportedDivers(
+    video: item.isVideo,
+    shown: marineLifeLabelsShown && diverDetectionEnabled,
+    peopleDetectorPath: () async => (await _readOnce(
+      ref,
+      installedSpeciesPackProvider.future,
+    ))?.peopleDetectorPath,
+    chips: () => _readOnce(ref, mediaPeopleChipsProvider(item.id).future),
+    tracks: () => _readOnce(ref, videoDiverTracksProvider(item.id).future),
+    marks: () => _readOnce(ref, diverMarksProvider(item.id).future),
+    me: l10n.media_people_me,
+  );
+
   return OverlaySources(
     units: units,
     faceAt: diveReason == null ? faceAt : null,
@@ -165,6 +195,7 @@ Future<OverlaySources> readOverlaySources(
     species: species,
     unconfirmedSpeciesIds: unconfirmed,
     speciesNames: names,
+    packNames: packNames,
     diveReason: diveReason,
     speciesReason: marineLifeLabelsShown
         ? speciesLayerReason(
@@ -172,6 +203,11 @@ Future<OverlaySources> readOverlaySources(
             hasNames: hasExportableNames(species, video: item.isVideo),
           )
         : LayerUnavailable.notAnalysed,
+    diverTracks: divers.tracks,
+    diverMarks: divers.marks,
+    diverReason: diverLayerReason(
+      namedDivers: divers.tracks.length + divers.marks.length,
+    ),
     scannedMs: scannedMs,
     videoMs: videoMs,
   );

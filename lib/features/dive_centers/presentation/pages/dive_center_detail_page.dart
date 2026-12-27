@@ -6,7 +6,12 @@ import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:submersion/features/maps/presentation/widgets/submersion_map_layers.dart';
+import 'package:submersion/core/icons/mdi_icons.dart';
+import 'package:submersion/core/util/whatsapp_uri.dart';
+import 'package:submersion/core/utils/bidi_isolate.dart';
 import 'package:submersion/core/utils/number_display.dart';
+import 'package:submersion/features/dive_sites/presentation/helpers/site_link_launcher.dart';
 import 'package:submersion/features/change_log/presentation/widgets/change_log_history_menu_item.dart';
 import 'package:submersion/features/connections/domain/entities/connection_kind.dart';
 import 'package:submersion/features/connections/domain/entities/node_ref.dart';
@@ -17,6 +22,7 @@ import 'package:submersion/features/divers/presentation/providers/diver_provider
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/features/maps/presentation/widgets/locked_map_scroll_passthrough.dart';
+import 'package:submersion/shared/widgets/logbook_menu.dart';
 import 'package:submersion/shared/widgets/master_detail/detail_scroll_retainer.dart';
 import 'package:submersion/features/dive_log/presentation/navigation/open_dive_list.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_providers.dart';
@@ -25,14 +31,22 @@ import 'package:submersion/features/dive_centers/presentation/providers/dive_cen
 import 'package:submersion/features/dive_centers/presentation/widgets/gear_here_section.dart';
 import 'package:submersion/features/equipment/presentation/widgets/gear_bought_from_section.dart';
 import 'package:submersion/features/dive_centers/presentation/widgets/rental_gear_section.dart';
+import 'package:submersion/features/dive_centers/presentation/widgets/prices_section.dart';
+import 'package:submersion/features/dive_centers/presentation/providers/dive_center_price_providers.dart';
+import 'package:submersion/features/dive_centers/presentation/editing/dive_center_prices_sitting.dart';
+import 'package:submersion/features/dive_centers/presentation/editing/dive_center_tags_sitting.dart';
+import 'package:submersion/features/dive_centers/presentation/widgets/dive_center_tags_section.dart';
+import 'package:submersion/features/dive_centers/presentation/widgets/dive_center_people_section.dart';
+import 'package:submersion/features/tags/domain/entities/tag.dart';
+import 'package:submersion/features/tags/presentation/providers/tag_link_providers.dart';
 import 'package:submersion/features/dive_centers/presentation/widgets/dive_center_delete_usage.dart';
 import 'package:submersion/features/maps/presentation/widgets/map_attribution.dart';
 import 'package:submersion/features/maps/presentation/widgets/map_corner_controls.dart';
-import 'package:submersion/features/maps/presentation/widgets/submersion_tile_layer.dart';
 import 'package:submersion/features/maps/presentation/widgets/trackpad_zoom_map.dart';
 import 'package:submersion/features/documents/presentation/widgets/documents_section.dart';
 import 'package:submersion/features/documents/domain/entities/document.dart';
 import 'package:submersion/shared/widgets/markdown_notes/markdown_notes_view.dart';
+import 'package:submersion/features/dive_centers/presentation/widgets/dive_center_affiliation_chips.dart';
 import 'package:submersion/features/dive_centers/presentation/widgets/dive_center_avatar.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
 import 'package:submersion/features/dive_centers/data/services/dive_center_edit_save_service.dart';
@@ -40,6 +54,18 @@ import 'package:submersion/features/dive_centers/presentation/editing/dive_cente
 import 'package:submersion/features/dive_centers/presentation/editing/dive_center_edit_cards.dart';
 import 'package:submersion/features/dive_centers/presentation/pages/dive_center_edit_routes.dart';
 import 'package:submersion/features/dive_centers/presentation/editing/dive_center_rental_sitting.dart';
+import 'package:submersion/features/dive_centers/presentation/editing/dive_center_photos_sitting.dart';
+import 'package:submersion/features/dive_centers/presentation/widgets/dive_center_opening_hours_section.dart';
+import 'package:submersion/features/dive_centers/presentation/widgets/dive_center_photos_section.dart';
+import 'package:submersion/features/dive_centers/presentation/widgets/dive_center_stamp_section.dart';
+import 'package:submersion/features/dive_centers/presentation/widgets/stamp_view.dart';
+import 'package:submersion/features/media/domain/value_objects/dive_media_scope.dart';
+import 'package:submersion/features/media/presentation/providers/dive_center_media_providers.dart';
+import 'package:submersion/features/media/presentation/providers/dive_scoped_media_providers.dart';
+import 'package:submersion/features/media/presentation/widgets/dive_photos_card.dart';
+import 'package:submersion/core/theme/spacing.dart';
+import 'package:submersion/features/media/presentation/editing/record_media_sitting.dart';
+import 'package:submersion/features/dive_centers/presentation/widgets/dive_center_header_location.dart';
 import 'package:submersion/features/documents/presentation/editing/record_document_links_sitting.dart';
 import 'package:submersion/shared/widgets/record_editing/add_strip.dart';
 import 'package:submersion/shared/widgets/record_editing/edit_card.dart';
@@ -52,6 +78,7 @@ import 'package:submersion/shared/widgets/record_editing/record_edit_host.dart';
 import 'package:submersion/shared/widgets/record_editing/record_open_unlocked.dart';
 import 'package:submersion/shared/widgets/record_editing/record_operation_gate.dart';
 import 'package:submersion/shared/widgets/record_editing/record_pane_row.dart';
+import 'package:submersion/features/maps/presentation/widgets/map_interaction_options.dart';
 
 part 'dive_center_detail_page_body.dart';
 part 'dive_center_detail_page_creating.dart';
@@ -267,23 +294,7 @@ class _HeaderSection extends StatelessWidget {
           ),
           if (center.displayLocation != null) ...[
             const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.location_on_outlined,
-                  size: 20,
-                  color: Theme.of(context).colorScheme.outline,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    center.displayLocation!,
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
-                ),
-              ],
-            ),
+            DiveCenterHeaderLocation(center: center),
           ],
           if (center.hasStreetAddress) ...[
             const SizedBox(height: 8),
@@ -307,21 +318,7 @@ class _HeaderSection extends StatelessWidget {
           ],
           if (center.affiliations.isNotEmpty) ...[
             const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: center.affiliations.map((affiliation) {
-                return Chip(
-                  label: Text(affiliation),
-                  backgroundColor: Theme.of(
-                    context,
-                  ).colorScheme.secondaryContainer,
-                  labelStyle: TextStyle(
-                    color: Theme.of(context).colorScheme.onSecondaryContainer,
-                  ),
-                );
-              }).toList(),
-            ),
+            DiveCenterAffiliationChips(center: center),
           ],
         ],
       ),
@@ -329,7 +326,7 @@ class _HeaderSection extends StatelessWidget {
   }
 }
 
-class _ContactSection extends StatelessWidget {
+class _ContactSection extends ConsumerWidget {
   final DiveCenter center;
   final UnitFormatter units;
 
@@ -347,11 +344,12 @@ class _ContactSection extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final opens = center.fillOpensAt;
     final closes = center.fillClosesAt;
     final hasContact =
         center.phone != null ||
+        center.whatsapp != null ||
         center.email != null ||
         center.website != null ||
         (opens != null && closes != null);
@@ -382,6 +380,14 @@ class _ContactSection extends StatelessWidget {
               value: center.phone!,
               onTap: () => _launchPhone(center.phone!),
               onLongPress: () => _copyToClipboard(context, center.phone!),
+            ),
+          if (center.whatsapp case final whatsapp?)
+            _ContactTile(
+              icon: MdiIcons.whatsapp,
+              label: context.l10n.diveCenters_label_whatsapp,
+              value: whatsapp,
+              onTap: () => _openWhatsApp(context, ref, whatsapp),
+              onLongPress: () => _copyToClipboard(context, whatsapp),
             ),
           if (center.email != null)
             _ContactTile(
@@ -421,6 +427,21 @@ class _ContactSection extends StatelessWidget {
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri);
     }
+  }
+
+  /// Opens the chat with [number], or says what is missing from it.
+  Future<void> _openWhatsApp(
+    BuildContext context,
+    WidgetRef ref,
+    String number,
+  ) async {
+    final uri = whatsAppUri(number);
+    if (uri != null) return openSiteLink(context, ref, uri);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(context.l10n.diveCenters_whatsapp_needsCountryCode),
+      ),
+    );
   }
 
   Future<void> _launchEmail(String email) async {
@@ -493,7 +514,7 @@ class _ContactTile extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      value,
+                      isolateForDirection(value, Directionality.of(context)),
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: Theme.of(context).colorScheme.primary,
                       ),
@@ -575,59 +596,59 @@ class _MapSectionState extends ConsumerState<_MapSection> {
         child: Stack(
           children: [
             LockedMapScrollPassthrough(
-              child: FlutterMap(
-                key: ValueKey('${center.latitude}_${center.longitude}'),
-                options: MapOptions(
-                  initialCenter: centerLocation,
-                  initialZoom: 14.0,
-                  minZoom: 2.0,
-                  maxZoom: 18.0,
-                  // Locked: the preview sits in the scrolling detail page, and
-                  // a map that takes gestures there catches the wheel or drag
-                  // as soon as it scrolls under the pointer (issue #3156). The
-                  // fullscreen button opens the interactive map.
-                  interactionOptions: const InteractionOptions(
-                    flags: InteractiveFlag.none,
+              child: LockedMapInteraction(
+                builder: (locked) => FlutterMap(
+                  key: ValueKey('${center.latitude}_${center.longitude}'),
+                  options: MapOptions(
+                    initialCenter: centerLocation,
+                    initialZoom: 14.0,
+                    minZoom: 2.0,
+                    maxZoom: 18.0,
+                    // Locked: the preview sits in the scrolling detail page, and
+                    // a map that takes gestures there catches the wheel or drag
+                    // as soon as it scrolls under the pointer (issue #3156). The
+                    // fullscreen button opens the interactive map.
+                    interactionOptions: locked,
                   ),
-                ),
-                children: [
-                  submersionTileLayer(ref),
-                  MarkerLayer(
-                    markers: [
-                      Marker(
-                        point: centerLocation,
-                        width: 50,
-                        height: 50,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: colorScheme.primary,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: colorScheme.onPrimary,
-                              width: 2,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.3),
-                                blurRadius: 8,
-                                offset: const Offset(0, 2),
+                  children: [
+                    const SubmersionMapLayers(overlays: MapOverlayScope.none),
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: centerLocation,
+                          width: 50,
+                          height: 50,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: colorScheme.onPrimary,
+                                width: 2,
                               ),
-                            ],
-                          ),
-                          child: Center(
-                            child: DiveCenterMarkerGlyph(
-                              logo: center.logo,
-                              radius: DiveCenterMarkerGlyph.radiusFor(50),
-                              iconColor: colorScheme.onPrimary,
-                              iconSize: 24,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.3),
+                                  blurRadius: 8,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Center(
+                              child: DiveCenterMarkerGlyph(
+                                logo: center.logo,
+                                radius: DiveCenterMarkerGlyph.radiusFor(50),
+                                iconColor: colorScheme.onPrimary,
+                                iconSize: 24,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const MapAttribution(),
-                ],
+                      ],
+                    ),
+                    const MapAttribution(overlays: MapOverlayScope.none),
+                  ],
+                ),
               ),
             ),
             Positioned(
@@ -681,16 +702,15 @@ class _MapSectionState extends ConsumerState<_MapSection> {
                 initialZoom: 14.0,
                 minZoom: 2.0,
                 maxZoom: 18.0,
-                interactionOptions: const InteractionOptions(
-                  flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
-                ),
+                interactionOptions: northUpMapInteraction(),
               ),
               children: [
                 // Its own Consumer: this route is built from the detail
                 // page's ref, which would not rebuild the pushed route when
                 // the style switcher below changes the map style.
                 Consumer(
-                  builder: (context, ref, _) => submersionTileLayer(ref),
+                  builder: (context, ref, _) =>
+                      const SubmersionMapLayers(overlays: MapOverlayScope.all),
                 ),
                 MarkerLayer(
                   markers: [

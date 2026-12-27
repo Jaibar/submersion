@@ -22,7 +22,9 @@ import 'equipment_set_detail_page_unlock_harness.dart';
 void main() {
   final l = AppLocalizationsEn();
 
-  setUp(() async => seedSetPage());
+  setUp(() async {
+    await seedSetPage();
+  });
   tearDown(tearDownTestDatabase);
 
   Finder nameField() => find.byKey(const ValueKey('set-edit-name'));

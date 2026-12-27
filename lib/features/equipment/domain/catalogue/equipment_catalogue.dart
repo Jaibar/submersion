@@ -57,10 +57,31 @@ class EquipmentCatalogue {
 
   List<_Entry> _of(EquipmentType type) => _byType[type] ?? const [];
 
+  /// How many records each type has, for the types that have any.
+  Map<EquipmentType, int> get typeCounts => {
+    for (final type in EquipmentType.values)
+      if (_of(type).isNotEmpty) type: _of(type).length,
+  };
+
+  /// Every record of [type], in catalogue order.
+  List<EquipmentCatalogueRecord> recordsOfType(EquipmentType type) => [
+    for (final entry in _of(type)) entry.record,
+  ];
+
   /// The makers with a record of [type], each once by its own spelling,
   /// sorted.
   List<String> manufacturers(EquipmentType type) =>
       manufacturerKeys(type).keys.toList()..sort(compareTextForSort);
+
+  /// Every key a maker of any type goes by, for [namesMaker].
+  late final Set<String> _makerKeys = {
+    for (final entries in _byType.values)
+      for (final entry in entries) ...entry.makerKeys,
+  };
+
+  /// Whether [brand] is a maker the catalogue knows, by name or alias,
+  /// whatever types it has records of.
+  bool namesMaker(String brand) => _makerKeys.contains(catalogueNameKey(brand));
 
   /// Each maker with a record of [type], by its own spelling, with the
   /// normalised keys of that spelling and every alias it goes by.

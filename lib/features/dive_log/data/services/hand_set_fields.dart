@@ -4,6 +4,7 @@ import 'package:drift/drift.dart';
 
 import 'package:submersion/core/constants/app_enums.dart';
 import 'package:submersion/core/database/database.dart';
+import 'package:submersion/features/dive_log/data/services/hand_set_snapshot.dart';
 
 /// A computer-written value of a dive that the diver can set by hand (issue
 /// #4909). A re-parse and a resync write these from the fresh parse; once
@@ -119,6 +120,16 @@ abstract final class HandSetMarks {
   };
 }
 
+/// [row] with [field] marked as set by hand, or [row] itself when it
+/// already is. Writes nothing.
+Dive withHandSetMark(Dive row, HandSetField field) {
+  final keys = HandSetMarks.decode(row.handSetFields);
+  if (keys.contains(field.name)) return row;
+  return row.copyWith(
+    handSetFields: Value(HandSetMarks.encode({...keys, field.name})),
+  );
+}
+
 /// Whether the diver has set any value of [diveId] by hand. A preview asks
 /// first, so a dive with none is never parsed twice.
 Future<bool> hasHandSetMarks(AppDatabase db, String diveId) async {
@@ -191,8 +202,23 @@ Set<HandSetField> changedHandSetFields(Dive before, Dive after) => {
     if (field.valueIn(before) != field.valueIn(after)) field,
 };
 
-/// A value the diver set by hand that a parse would have replaced.
-class HandSetChange {
+/// A value the diver set by hand that a parse would have replaced: one of
+/// the dive's ([HandSetChange]) or of one of its cylinders'
+/// (`CylinderHandSetChange`, issue #5057). A single-dive re-parse lists both
+/// for review and passes back the ones the diver chose to replace.
+abstract class HandSetReviewChange {
+  const HandSetReviewChange();
+
+  /// The value as stored, the diver's.
+  Object? get storedValue;
+
+  /// What the parse would write in its place.
+  Object? get parsedValue;
+}
+
+/// A value of the dive the diver set by hand that a parse would have
+/// replaced.
+class HandSetChange extends HandSetReviewChange {
   const HandSetChange({
     required this.field,
     required this.storedValue,
@@ -202,9 +228,11 @@ class HandSetChange {
   final HandSetField field;
 
   /// The value as stored, the diver's, in [HandSetField.valueIn]'s shape.
+  @override
   final Object? storedValue;
 
   /// What the parse would write in its place.
+  @override
   final Object? parsedValue;
 }
 
@@ -213,24 +241,40 @@ class HandSetChange {
 /// [replace].
 ///
 /// [replace] holds the changes the diver chose the parse for, as a preview
-/// showed them. One whose stored value has changed since (a sync, another
-/// edit) is kept: the diver never saw the value it would now replace.
+/// showed them. One is kept when either side has moved since: the stored
+/// value (a sync, another edit), or the value [parse] would write (a parse
+/// that no longer reads as the preview did). The diver chose the value they
+/// saw, never another.
 ///
 /// [kept] lists, in [HandSetField] order, each kept field the parse would
 /// have changed: what the preview offers and the bulk re-parse counts. A
 /// field in [replace] takes the parse and loses its mark, written in the
 /// returned companion; with no mark lost, the marks column is left alone.
+///
+/// [source], the primary source as read before this write, names the
+/// fields the diver corrected before marks existed (issue #5528): each is
+/// kept and listed as a marked one is, and replacing one writes no mark.
+/// [depthsFromEdit] says [parse] takes its depths from a live profile edit,
+/// so the depths are not read against [source].
 ({DivesCompanion companion, List<HandSetChange> kept}) keepHandSetFields(
   DivesCompanion parse,
   Dive stored, {
   Iterable<HandSetChange> replace = const [],
+  DiveDataSourcesData? source,
+  bool depthsFromEdit = false,
 }) {
   final keys = HandSetMarks.decode(stored.handSetFields);
-  final marked = HandSetMarks.fieldsOf(keys);
+  final marked = {
+    ...HandSetMarks.fieldsOf(keys),
+    ...correctedBeforeMarks(stored, source, depthsFromEdit: depthsFromEdit),
+  };
   if (marked.isEmpty) return (companion: parse, kept: const []);
+  final written = stored.copyWithCompanion(parse);
   final replacing = {
     for (final change in replace)
-      if (change.field.valueIn(stored) == change.storedValue) change.field,
+      if (change.field.valueIn(stored) == change.storedValue &&
+          change.field.valueIn(written) == change.parsedValue)
+        change.field,
   };
 
   // In HandSetField order, the marked fields this write leaves as stored.
@@ -238,7 +282,6 @@ class HandSetChange {
     for (final field in HandSetField.values)
       if (marked.contains(field) && !replacing.contains(field)) field,
   ];
-  final written = stored.copyWithCompanion(parse);
   final kept = [
     for (final field in keeping)
       if (field.valueIn(stored) != field.valueIn(written))
@@ -268,7 +311,9 @@ class HandSetChange {
 /// [companion] with its exit at the dive's start plus runtime, when the
 /// start or the runtime is the diver's and the exit is not: the parse
 /// computed its exit from its own start and duration, which a kept value
-/// no longer matches. A companion writing no exit is left alone.
+/// no longer matches. A companion writing no exit is left alone, and so is a
+/// marked exit: kept, it is not written, and replaced, it is the parse's exit
+/// the diver chose as the review showed it.
 DivesCompanion _exitFollowsKeptTimes(
   DivesCompanion companion,
   Dive stored,
@@ -277,7 +322,7 @@ DivesCompanion _exitFollowsKeptTimes(
 ) {
   bool kept(HandSetField field) =>
       marked.contains(field) && !replace.contains(field);
-  if (!companion.exitTime.present || kept(HandSetField.exitTime)) {
+  if (!companion.exitTime.present || marked.contains(HandSetField.exitTime)) {
     return companion;
   }
   if (!kept(HandSetField.entryTime) && !kept(HandSetField.runtime)) {

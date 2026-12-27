@@ -176,8 +176,15 @@ Future<SpeciesPageHarness> pumpSpeciesPage(
   Locale locale = const Locale('en'),
   SpeciesLookupOutcome? lookupAnswer,
   List<Override> extra = const [],
+  bool embedded = false,
+  VoidCallback? onDeleted,
+  Size size = const Size(600, 1200),
+  double? paneWidth,
+  List<MediaItem> speciesMedia = const [],
+  Future<List<MediaItem>>? speciesMediaLater,
+  SpeciesInsights insights = SpeciesInsights.empty,
 }) async {
-  tester.view.physicalSize = const Size(600, 1200);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final overrides = await getBaseOverrides();
@@ -197,11 +204,13 @@ Future<SpeciesPageHarness> pumpSpeciesPage(
         ).overrideWith((ref) async => ref.watch(_storedProvider)),
         speciesInsightsProvider(
           species.id,
-        ).overrideWith((ref) async => SpeciesInsights.empty),
+        ).overrideWith((ref) async => insights),
         speciesSightingsProvider(
           species.id,
         ).overrideWith((ref) async => const []),
-        mediaForSpeciesProvider(species.id).overrideWith((ref) async => []),
+        mediaForSpeciesProvider(species.id).overrideWith(
+          (ref) => speciesMediaLater ?? Future.value(speciesMedia),
+        ),
         mediaEntriesForSpeciesProvider(
           species.id,
         ).overrideWith((ref) async => []),
@@ -261,10 +270,26 @@ Future<SpeciesPageHarness> pumpSpeciesPage(
                   AppThemeRegistry.presets.first,
                   brightness,
                 ),
-                child: SpeciesDetailPage(
-                  speciesId: species.id,
-                  openUnlocked: openUnlocked,
-                ),
+                child: embedded
+                    // A details pane, inside the list's own Scaffold.
+                    ? Scaffold(
+                        body: Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: SizedBox(
+                            width: paneWidth ?? size.width,
+                            child: SpeciesDetailPage(
+                              speciesId: species.id,
+                              openUnlocked: openUnlocked,
+                              embedded: true,
+                              onDeleted: onDeleted,
+                            ),
+                          ),
+                        ),
+                      )
+                    : SpeciesDetailPage(
+                        speciesId: species.id,
+                        openUnlocked: openUnlocked,
+                      ),
               )
             : const SizedBox.shrink(),
       ),

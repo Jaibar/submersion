@@ -3,6 +3,8 @@ import 'package:drift/drift.dart';
 import 'package:submersion/core/database/database.dart';
 import 'package:submersion/core/database/dive_stats_scope.dart';
 import 'package:submersion/core/services/database_service.dart';
+import 'package:submersion/features/marine_life/data/species_group_sql.dart';
+import 'package:submersion/features/marine_life/data/species_photo_scope_sql.dart';
 import 'package:submersion/features/marine_life/domain/entities/species_crop.dart';
 import 'package:submersion/features/species_id/domain/entities/media_identification.dart';
 
@@ -13,11 +15,12 @@ import 'package:submersion/features/species_id/domain/entities/media_identificat
 /// species and the media still carries the species' tag. Each media item
 /// gives one crop per species, its largest box. Media follow the library's
 /// rule (the diver's dives, or no dive at all); the practice pool is further
-/// limited to species on the diver's life list.
+/// limited to species on the diver's life list, never a group (issue #5692).
 class SpeciesGalleryRepository {
   AppDatabase get _db => DatabaseService.instance.database;
 
-  /// Every write that can change a crop list.
+  /// Every write that can change a crop list, including which trips' own
+  /// photos the profile sees (issue #1746).
   Stream<void> watchChanges() {
     final db = _db;
     return db.tableUpdates(
@@ -25,7 +28,12 @@ class SpeciesGalleryRepository {
         db.mediaIdentifications,
         db.mediaSpecies,
         db.media,
+        // The records each photo is on (issue #5272).
+        db.mediaOwnerLinks,
         db.mediaIdentificationCrops,
+        db.trips,
+        db.tripShares,
+        db.tripHides,
       ]),
     );
   }
@@ -92,13 +100,13 @@ class SpeciesGalleryRepository {
       JOIN media_species ms
         ON ms.media_id = sc.media_id AND ms.species_id = sc.species_id
       JOIN media m ON m.id = sc.media_id
-      LEFT JOIN dives d ON d.id = m.dive_id
       WHERE sc.diver_id = ?
         AND sc.identification_id IS NULL
         AND sc.media_id IS NOT NULL
-        AND (m.dive_id IS NULL OR d.diver_id = ?)
+        AND $speciesPhotoInScopeSql
     ''',
           variables: [
+            Variable.withString(diverId),
             Variable.withString(diverId),
             Variable.withString(diverId),
           ],
@@ -118,9 +126,7 @@ class SpeciesGalleryRepository {
     bool lifeListOnly = false,
     String? coverOf,
   }) async {
-    final diverClause = diverId == null
-        ? ''
-        : 'AND (m.dive_id IS NULL OR d.diver_id = ?)';
+    final diverClause = diverId == null ? '' : 'AND $speciesPhotoInScopeSql';
     final speciesClause = speciesId == null
         ? ''
         : 'AND mi.decided_species_id = ?';
@@ -129,6 +135,7 @@ class SpeciesGalleryRepository {
         : '';
     final lifeListClause = lifeListOnly
         ? '''
+          AND ${notGroupSql('mi.decided_species_id')}
           AND EXISTS (
             SELECT 1 FROM sightings s
             JOIN dives ld ON ld.id = s.dive_id
@@ -165,8 +172,7 @@ class SpeciesGalleryRepository {
         JOIN media_species ms
           ON ms.media_id = mi.media_id
          AND ms.species_id = mi.decided_species_id
-        LEFT JOIN dives d ON d.id = m.dive_id
-        WHERE mi.decision = 'accepted'
+          WHERE mi.decision = 'accepted'
           AND mi.decided_species_id IS NOT NULL
           $diverClause $speciesClause $confirmedClause $lifeListClause $coverClause
       )
@@ -174,7 +180,11 @@ class SpeciesGalleryRepository {
       ORDER BY taken_at DESC, id ASC
     ''',
           variables: [
-            if (diverId != null) Variable.withString(diverId),
+            // The dive and the trip halves of the diver clause.
+            if (diverId != null) ...[
+              Variable.withString(diverId),
+              Variable.withString(diverId),
+            ],
             if (speciesId != null) Variable.withString(speciesId),
             if (lifeListOnly && diverId != null) Variable.withString(diverId),
             if (coverOf != null) Variable.withString(coverOf),

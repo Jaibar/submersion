@@ -15,6 +15,7 @@ import 'package:submersion/shared/widgets/info_sheet/info_content.dart';
 enum DiveTerm {
   ndl,
   ceiling,
+  decoZone,
   decoStops,
   tts,
   gtr,
@@ -66,6 +67,7 @@ enum DiveTerm {
   salinity,
   isobaricCounterdiffusion,
   counterdiffusionProfile,
+  gasSharing,
   buoyancyProfile,
   aveloProfile,
   trimProfile,
@@ -89,6 +91,7 @@ enum DiveTerm {
   decoStatus,
   cnsStartAdded,
   otuWindows,
+  esot,
   maxPpO2,
   timeAboveLimit,
   idealSwitchDepth,
@@ -192,6 +195,7 @@ String _label(AppLocalizations l10n, DiveTerm term) {
   return switch (term) {
     DiveTerm.ndl => l10n.info_term_ndl_label,
     DiveTerm.ceiling => l10n.info_term_ceiling_label,
+    DiveTerm.decoZone => l10n.info_term_decoZone_label,
     DiveTerm.decoStops => l10n.info_term_decoStops_label,
     DiveTerm.tts => l10n.info_term_tts_label,
     DiveTerm.gtr => l10n.info_term_gtr_label,
@@ -245,6 +249,7 @@ String _label(AppLocalizations l10n, DiveTerm term) {
       l10n.info_term_isobaricCounterdiffusion_label,
     DiveTerm.counterdiffusionProfile =>
       l10n.info_term_counterdiffusionProfile_label,
+    DiveTerm.gasSharing => l10n.safetySettings_rule_gasSharing,
     DiveTerm.buoyancyProfile => l10n.info_term_buoyancyProfile_label,
     DiveTerm.aveloProfile => l10n.info_term_aveloProfile_label,
     DiveTerm.trimProfile => l10n.info_term_trimProfile_label,
@@ -268,6 +273,7 @@ String _label(AppLocalizations l10n, DiveTerm term) {
     DiveTerm.decoStatus => l10n.info_term_decoStatus_label,
     DiveTerm.cnsStartAdded => l10n.info_term_cnsStartAdded_label,
     DiveTerm.otuWindows => l10n.info_term_otuWindows_label,
+    DiveTerm.esot => l10n.info_term_esot_label,
     DiveTerm.maxPpO2 => l10n.info_term_maxPpO2_label,
     DiveTerm.timeAboveLimit => l10n.info_term_timeAboveLimit_label,
     DiveTerm.idealSwitchDepth => l10n.info_term_idealSwitchDepth_label,
@@ -330,6 +336,7 @@ String _body(AppLocalizations l10n, UnitFormatter units, DiveTerm term) {
   return switch (term) {
     DiveTerm.ndl => l10n.info_term_ndl_body,
     DiveTerm.ceiling => l10n.info_term_ceiling_body,
+    DiveTerm.decoZone => l10n.info_term_decoZone_body,
     DiveTerm.decoStops => l10n.info_term_decoStops_body(
       units.formatDepth(decoStopIncrement, decimals: 0),
     ),
@@ -392,6 +399,7 @@ String _body(AppLocalizations l10n, UnitFormatter units, DiveTerm term) {
       l10n.info_term_isobaricCounterdiffusion_body,
     DiveTerm.counterdiffusionProfile =>
       l10n.info_term_counterdiffusionProfile_body,
+    DiveTerm.gasSharing => l10n.info_term_gasSharing_body,
     DiveTerm.buoyancyProfile => l10n.info_term_buoyancyProfile_body,
     DiveTerm.aveloProfile => l10n.info_term_aveloProfile_body,
     DiveTerm.trimProfile => l10n.info_term_trimProfile_body,
@@ -415,6 +423,7 @@ String _body(AppLocalizations l10n, UnitFormatter units, DiveTerm term) {
     DiveTerm.decoStatus => l10n.info_term_decoStatus_body,
     DiveTerm.cnsStartAdded => l10n.info_term_cnsStartAdded_body,
     DiveTerm.otuWindows => l10n.info_term_otuWindows_body,
+    DiveTerm.esot => l10n.info_term_esot_body,
     DiveTerm.maxPpO2 => l10n.info_term_maxPpO2_body,
     DiveTerm.timeAboveLimit => l10n.info_term_timeAboveLimit_body,
     DiveTerm.idealSwitchDepth => l10n.info_term_idealSwitchDepth_body,

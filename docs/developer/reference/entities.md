@@ -211,6 +211,7 @@ Dive site location.
 | `email` | String? | Email address |
 | `website` | String? | Website, as typed |
 | `openingHours` | OpeningHours? | Schedules, seasons, 24/7 flag and note |
+| `diveTypeIds` | List<String>? | Dive types the site adds to a dive; null follows its types |
 
 ---
 
@@ -226,8 +227,10 @@ Dive operator/shop.
 | `city` | String? | City |
 | `country` | String? | Country |
 | `phone` | String? | Phone number |
+| `whatsapp` | String? | WhatsApp number or link, as typed |
 | `email` | String? | Email address |
 | `website` | String? | Website URL |
+| `openingHours` | OpeningHours? | Schedules, seasons, 24/7 flag and note |
 | `notes` | String | Additional notes |
 
 ---
@@ -494,10 +497,12 @@ Training course (e.g., "Advanced Open Water", "Rescue Diver").
 | Property | Return Type | Description |
 |----------|-------------|-------------|
 | `isCompleted` | bool | Whether the course is completed |
-| `isInProgress` | bool | Whether the course is in progress |
+| `isInProgress` | bool | Whether the course is not completed (includes upcoming courses) |
 | `instructorDisplay` | String | Display name for instructor |
-| `durationDays` | int? | Course duration in days |
-| `daysSinceStart` | int | Days since course started |
+| `durationDays` | int? | Course duration in calendar days, inclusive (null if not completed, or if completed before the start) |
+| `daysUntilStartFrom(today)` | int | Calendar days from `today` until the start: 0 on the day, negative once started |
+| `isUpcomingOn(today)` | bool | Whether the course is not completed and starts after `today` |
+| `isUpcoming` | bool | `isUpcomingOn` for the current day |
 
 ---
 

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:submersion/core/constants/gas_consumption_display.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
+import 'package:submersion/features/dive_log/domain/services/deco_zone_entry.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_providers.dart';
 import 'package:submersion/features/dive_planner/domain/entities/plan_segment.dart';
 import 'package:submersion/features/dive_planner/presentation/providers/dive_planner_providers.dart';
@@ -19,6 +20,7 @@ import 'package:submersion/features/planner/domain/services/bailout_solver.dart'
 import 'package:submersion/features/planner/domain/services/contingency_service.dart';
 import 'package:submersion/features/planner/domain/services/diluent_switch_time.dart';
 import 'package:submersion/features/planner/domain/services/dive_plan_state_mapper.dart';
+import 'package:submersion/features/planner/domain/services/overhead/overhead_plan_segments.dart';
 import 'package:submersion/features/planner/domain/services/plan_best_mix.dart';
 import 'package:submersion/features/planner/domain/services/plan_engine.dart';
 import 'package:submersion/features/planner/domain/services/plan_gas_switches.dart';
@@ -29,6 +31,7 @@ import 'package:submersion/features/planner/domain/services/segment_chain.dart';
 import 'package:submersion/features/planner/domain/services/segment_rate_split.dart';
 import 'package:submersion/features/planner/domain/services/tank_role_resolver.dart';
 import 'package:submersion/features/planner/presentation/providers/plan_results_providers.dart';
+import 'package:submersion/features/planner/presentation/providers/plan_rmv_bands.dart';
 import 'package:submersion/features/planner/presentation/providers/plan_series_providers.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 
@@ -140,6 +143,14 @@ class CanvasMarker {
   /// table prints such a line as at least one minute.
   final int minutes;
 
+  /// The gas a gas-switch flag names, so the chart can name it in the app
+  /// language (issue #5744); [label] is its English name. Null on stops.
+  final GasMix? gas;
+
+  /// The setpoint a setpoint-change flag names (#6017); null on every other
+  /// marker.
+  final double? setpointBar;
+
   const CanvasMarker(
     this.timeSeconds,
     this.depth,
@@ -147,28 +158,59 @@ class CanvasMarker {
     this.durationSeconds = 0,
     this.isGasSwitchOnly = false,
     this.minutes = 0,
+    this.gas,
+    this.setpointBar,
   }) : assert(
          durationSeconds == 0 || minutes > 0,
          'A stop held for any time needs the minutes its table line prints',
        );
 }
 
+/// A flag where the plan switches to [change]'s gas.
+CanvasMarker _gasSwitchMarker(PlanBreathingStretch change) {
+  final gas = GasMix(o2: change.fO2 * 100.0, he: change.fHe * 100.0);
+  return CanvasMarker(
+    change.startSeconds.toDouble(),
+    change.startDepthMeters,
+    gas.name,
+    gas: gas,
+  );
+}
+
 /// Everything the chart draws, precomputed from state + outcome.
 class PlanCanvasSeries {
   final List<CanvasPoint> profile;
   final List<CanvasPoint> ceiling;
+
+  /// The deco zone, clamped at the surface (issue #5275). Empty without deco.
+  final List<CanvasPoint> decoZone;
+
+  /// Where the ascent enters the deco zone.
+  final CanvasPoint? decoZoneEntry;
   final List<CanvasMarker> gasSwitches;
+
+  /// Where the CCR loop changes setpoint (#6017), flagged like [gasSwitches].
+  /// Empty off the loop and on the bailout picture.
+  final List<CanvasMarker> setpointChanges;
   final List<CanvasMarker> stopLabels;
   final double maxTimeSeconds;
   final double maxDepth;
 
+  /// The bailout's breathing-rate phases along the time axis (issue #5646).
+  /// Empty on every series but the bailout's.
+  final List<CanvasRmvBand> rmvBands;
+
   const PlanCanvasSeries({
     required this.profile,
     required this.ceiling,
+    this.decoZone = const [],
+    this.decoZoneEntry,
     required this.gasSwitches,
+    this.setpointChanges = const [],
     required this.stopLabels,
     required this.maxTimeSeconds,
     required this.maxDepth,
+    this.rmvBands = const [],
   });
 
   bool get isEmpty => profile.length < 2;
@@ -190,6 +232,14 @@ class PlanCanvasSeries {
     return profile.last.depth;
   }
 }
+
+List<CanvasPoint> _decoZonePoints(List<DecoZoneSample> trace) => [
+  for (final sample in trace)
+    CanvasPoint(sample.seconds.toDouble(), math.max(0, sample.zoneMeters)),
+];
+
+CanvasPoint? _decoZoneEntryPoint(DecoZoneEntry? entry) =>
+    entry == null ? null : CanvasPoint(entry.seconds, entry.depthMeters);
 
 enum ChartDisplayMode { ccr, bailout }
 
@@ -270,6 +320,18 @@ PlanCanvasSeries buildBailoutCanvasSeries(BailoutOutcome bailout) {
   // travel between stops into the stop (#3138), so it is not read from there.
   stretches.addAll(bailout.ocTravel);
 
+  // The problem-solving hold at the failure depth (#5628): flat until the
+  // ascent starts, not a diagonal from the failure to the first stop.
+  final worst = bailout.worstCase;
+  if (worst.holdSeconds > 0) {
+    profile.add(
+      CanvasPoint(
+        worst.ascentStartRuntimeSeconds.toDouble(),
+        worst.depthMeters,
+      ),
+    );
+  }
+
   final tableMinutes = scheduleMinutes(
     bailout.worstCaseRows,
     ascentStartSeconds: bailout.worstCase.runtimeSeconds,
@@ -312,12 +374,7 @@ PlanCanvasSeries buildBailoutCanvasSeries(BailoutOutcome bailout) {
         : b.startDepthMeters.compareTo(a.startDepthMeters),
   );
   final gasSwitches = <CanvasMarker>[
-    for (final change in planGasChanges(stretches))
-      CanvasMarker(
-        change.startSeconds.toDouble(),
-        change.startDepthMeters,
-        GasMix(o2: change.fO2 * 100.0, he: change.fHe * 100.0).name,
-      ),
+    for (final change in planGasChanges(stretches)) _gasSwitchMarker(change),
   ];
   if (profile.isNotEmpty && profile.last.depth > 0) {
     // ttsSeconds is relative to the worst-case instant, not an absolute
@@ -325,12 +382,7 @@ PlanCanvasSeries buildBailoutCanvasSeries(BailoutOutcome bailout) {
     // time to surface FROM that point, so it has to be added onto where
     // that point already sits on the timeline.
     profile.add(
-      CanvasPoint(
-        (bailout.worstCase.runtimeSeconds +
-                bailout.worstCase.schedule.ttsSeconds)
-            .toDouble(),
-        0,
-      ),
+      CanvasPoint((worst.runtimeSeconds + worst.ttsSeconds).toDouble(), 0),
     );
   }
 
@@ -340,10 +392,13 @@ PlanCanvasSeries buildBailoutCanvasSeries(BailoutOutcome bailout) {
       for (final point in bailout.ceilingTrace)
         CanvasPoint(point.$1.toDouble(), point.$2),
     ],
+    decoZone: _decoZonePoints(bailout.decoZoneTrace),
+    decoZoneEntry: _decoZoneEntryPoint(bailout.decoZoneEntry),
     gasSwitches: gasSwitches,
     stopLabels: stopLabels,
     maxTimeSeconds: profile.isEmpty ? 0.0 : profile.last.timeSeconds,
     maxDepth: maxDepth,
+    rmvBands: bailoutRmvBands(worst),
   );
 }
 
@@ -365,9 +420,20 @@ PlanCanvasSeries buildCanvasSeries({
   // and BailoutSolver.solve, so an unset Deco/Rates field expands the same
   // segments here as it did for [outcome].
   final resolvedConfig = config.resolvedFor(resolvedPlan);
+  // An overhead plan's returns and exit as the engine flew them (issue
+  // #5534): at its rates, which the diver's settings can set, and with the
+  // exit's final climb followed up to the floor it used. The plan's own
+  // generated segments are a cache at the plan's rates that ends at the
+  // foot of that climb.
+  final flownPlan = withOverheadSegments(
+    resolvedPlan,
+    descentRate: resolvedConfig.descentRate,
+    ascentRate: resolvedConfig.ascentRate,
+    climbFloorMeters: outcome.overhead?.climbFloorMeters ?? double.infinity,
+  );
   final sorted = withDiluentSwitchTime(
     expandRateSplitSegments(
-      List<PlanSegment>.from(resolvedPlan.segments)
+      List<PlanSegment>.from(flownPlan.segments)
         ..sort((a, b) => a.order.compareTo(b.order)),
       resolvedPlan,
       descentRate: resolvedConfig.descentRate,
@@ -433,11 +499,7 @@ PlanCanvasSeries buildCanvasSeries({
     for (final change in planGasChanges(
       planBreathingStretches(outcome.schedule, planTanks: resolvedPlan.tanks),
     ))
-      CanvasMarker(
-        change.startSeconds.toDouble(),
-        change.startDepthMeters,
-        GasMix(o2: change.fO2 * 100.0, he: change.fHe * 100.0).name,
-      ),
+      _gasSwitchMarker(change),
   ];
 
   // The finely-sampled ceiling curve (see PlanEngine._ceilingTrace): a
@@ -451,7 +513,18 @@ PlanCanvasSeries buildCanvasSeries({
   return PlanCanvasSeries(
     profile: profile,
     ceiling: ceiling,
+    decoZone: _decoZonePoints(outcome.decoZoneTrace),
+    decoZoneEntry: _decoZoneEntryPoint(outcome.decoZoneEntry),
     gasSwitches: gasSwitches,
+    setpointChanges: [
+      for (final change in outcome.setpointChanges)
+        CanvasMarker(
+          change.seconds,
+          change.depthMeters,
+          'SP ${change.setpointBar}',
+          setpointBar: change.setpointBar,
+        ),
+    ],
     stopLabels: stopLabels,
     maxTimeSeconds: outcome.runtimeSeconds.toDouble(),
     maxDepth: outcome.maxDepth,
@@ -612,7 +685,15 @@ final activePlanOutcomeProvider = Provider<PlanOutcome>((ref) {
   final seriesIssues = ref.watch(selectedSeriesIssuesProvider);
   final preview = ref.watch(selectedContingencyProvider)?.outcome;
   final outcome = preview ?? ref.watch<PlanOutcome>(planOutcomeProvider);
-  return outcome.withIssues(seriesIssues);
+  // The worst-case bailout's own gas issues (#5425): computed apart from the
+  // plan, so they join its list here, from the bailout of the dive on screen.
+  // Only a current result: one for an earlier revision would list a warning
+  // the plan as it stands may no longer have.
+  final shownBailout = ref.watch(planShownBailoutProvider);
+  final bailoutIssues = shownBailout.isMarked
+      ? const <PlanIssue>[]
+      : shownBailout.value?.issues ?? const <PlanIssue>[];
+  return outcome.withIssues([...seriesIssues, ...bailoutIssues]);
 });
 
 /// The logged dive a "What if..." plan was converted from, plus its profile:

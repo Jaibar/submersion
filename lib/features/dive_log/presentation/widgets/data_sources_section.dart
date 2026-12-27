@@ -6,6 +6,7 @@ import 'package:submersion/features/dive_log/domain/services/source_name_resolve
 import 'package:submersion/features/dive_log/presentation/widgets/collapsible_section.dart';
 import 'package:submersion/l10n/arb/app_localizations.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
+import 'package:submersion/shared/widgets/logbook_menu.dart';
 import 'package:submersion/shared/widgets/record_editing/record_operation_gate.dart';
 
 part 'data_source_column_header.dart';
@@ -297,7 +298,7 @@ class _SectionMenu extends StatelessWidget {
             onSeparate?.call();
         }
       },
-      itemBuilder: (context) => [
+      itemBuilder: (context) => logbookMenuEntries([
         if (onCompareIn3d != null)
           _menuItem(
             _SectionMenuAction.compareIn3d,
@@ -314,7 +315,7 @@ class _SectionMenu extends StatelessWidget {
             enabled: operationReason == null,
           ),
         ],
-      ],
+      ]),
     );
   }
 }
@@ -595,7 +596,7 @@ class _MetricsRow extends StatelessWidget {
             : '--',
       ),
       (
-        l10n.diveLog_sources_row_waterTemp,
+        l10n.diveLog_sources_row_minWaterTemp,
         units.formatTemperature(source.waterTemp, decimals: 1),
       ),
       (l10n.diveLog_sources_row_cns, _cnsText(source) ?? '--'),

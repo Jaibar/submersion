@@ -4,6 +4,8 @@ import 'package:flutter_map_marker_cluster/flutter_map_marker_cluster.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 
+import 'package:submersion/core/view_only/view_only_mode.dart';
+import 'package:submersion/features/maps/presentation/widgets/submersion_map_layers.dart';
 import 'package:submersion/core/router/pushed_route.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
@@ -14,12 +16,10 @@ import 'package:submersion/features/dive_log/presentation/widgets/dive_list_cont
 import 'package:submersion/features/dive_sites/data/repositories/site_repository_impl.dart';
 import 'package:submersion/features/dive_sites/domain/entities/dive_site.dart';
 import 'package:submersion/features/dive_sites/presentation/providers/site_providers.dart';
-import 'package:submersion/features/maps/data/services/tile_cache_service.dart';
 import 'package:submersion/features/maps/domain/entities/heat_map_point.dart';
 import 'package:submersion/features/maps/presentation/providers/heat_map_providers.dart';
 import 'package:submersion/features/maps/presentation/widgets/heat_map_controls.dart';
 import 'package:submersion/features/maps/presentation/widgets/heat_map_layer.dart';
-import 'package:submersion/features/maps/presentation/providers/map_tile_providers.dart';
 import 'package:submersion/features/maps/presentation/widgets/map_attribution.dart';
 import 'package:submersion/features/maps/presentation/widgets/map_camera_animator.dart';
 import 'package:submersion/features/maps/presentation/widgets/map_corner_controls.dart';
@@ -143,11 +143,13 @@ class _DiveActivityMapPageState extends ConsumerState<DiveActivityMapPage>
       infoCard: selectedDive != null
           ? _buildMapInfoCard(context, selectedDive)
           : null,
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/dives/new'),
-        icon: const Icon(Icons.add),
-        label: Text(context.l10n.diveLog_listPage_fab_logDive),
-      ),
+      floatingActionButton: !offersLogbookChanges
+          ? null
+          : FloatingActionButton.extended(
+              onPressed: () => context.push('/dives/new'),
+              icon: const Icon(Icons.add),
+              label: Text(context.l10n.diveLog_listPage_fab_logDive),
+            ),
       actions: [
         const HeatMapToggleButton(),
         IconButton(
@@ -156,7 +158,7 @@ class _DiveActivityMapPageState extends ConsumerState<DiveActivityMapPage>
           onPressed: () => _backToList(context),
         ),
         IconButton(
-          icon: const Icon(Icons.zoom_out_map),
+          icon: const Icon(kFitAllIcon),
           tooltip: context.l10n.diveLog_map_tooltip_fitAllSites,
           onPressed: () => _camera.fitAll(
             _sitePoints(sitesAsync.value?.map((s) => s.site) ?? const []),
@@ -274,14 +276,7 @@ class _DiveActivityMapPageState extends ConsumerState<DiveActivityMapPage>
               cameraConstraint: worldMapCameraConstraint,
             ),
             children: [
-              TileLayer(
-                urlTemplate: ref.watch(mapTileUrlProvider),
-                userAgentPackageName: 'app.submersion',
-                maxZoom: ref.watch(mapTileMaxZoomProvider),
-                tileProvider: TileCacheService.instance.tileProviderFor(
-                  urlTemplate: ref.watch(mapTileUrlProvider),
-                ),
-              ),
+              const SubmersionMapLayers(overlays: MapOverlayScope.all),
               // Markers layer - shows sites with dives
               WorldWrappedMarkerClusterLayer(
                 options: MarkerClusterLayerOptions(
@@ -343,7 +338,7 @@ class _DiveActivityMapPageState extends ConsumerState<DiveActivityMapPage>
                 ),
               // The device, once Show my location has found it (#4808).
               const MyLocationLayer(),
-              const MapAttribution(),
+              const MapAttribution(clearOfFab: true),
             ],
           ),
         ),

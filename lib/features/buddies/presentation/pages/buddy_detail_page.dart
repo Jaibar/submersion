@@ -10,17 +10,21 @@ import 'package:submersion/features/connections/domain/entities/node_ref.dart';
 import 'package:submersion/features/connections/presentation/widgets/open_in_connections.dart';
 import 'package:submersion/shared/widgets/country_flag.dart';
 import 'package:submersion/shared/widgets/icon_detail_row.dart';
+import 'package:submersion/shared/widgets/logbook_menu.dart';
 import 'package:submersion/shared/widgets/profile_photo/profile_avatar.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/features/buddies/presentation/buddy_certification_l10n.dart';
 import 'package:submersion/features/buddies/presentation/buddy_dive_share.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
 import 'package:submersion/core/router/pushed_route.dart';
+import 'package:submersion/core/theme/spacing.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:submersion/shared/widgets/master_detail/detail_scroll_retainer.dart';
 import 'package:submersion/features/buddies/data/repositories/buddy_repository.dart';
 import 'package:submersion/features/buddies/domain/entities/buddy.dart';
+import 'package:submersion/features/buddies/presentation/widgets/buddy_name.dart';
 import 'package:submersion/features/buddies/presentation/providers/buddy_providers.dart';
+import 'package:submersion/features/buddies/presentation/widgets/buddy_favorite_badge.dart';
 import 'package:submersion/features/buddies/presentation/widgets/buddy_favorite_button.dart';
 import 'package:submersion/features/buddies/presentation/widgets/buddy_gear_section.dart';
 import 'package:submersion/features/equipment/presentation/widgets/gear_bought_from_section.dart';
@@ -43,6 +47,14 @@ import 'package:submersion/features/buddies/presentation/editing/buddy_certifica
 import 'package:submersion/features/buddies/presentation/editing/buddy_edit_cards.dart';
 import 'package:submersion/features/buddies/presentation/pages/buddy_edit_routes.dart';
 import 'package:submersion/features/buddies/presentation/editing/buddy_gear_sitting.dart';
+import 'package:submersion/features/buddies/presentation/editing/buddy_groups_sitting.dart';
+import 'package:submersion/features/buddies/presentation/editing/buddy_tags_sitting.dart';
+import 'package:submersion/features/buddies/presentation/providers/buddy_group_providers.dart';
+import 'package:submersion/features/buddies/presentation/widgets/buddy_groups_section.dart';
+import 'package:submersion/features/buddies/presentation/widgets/buddy_tag_filter.dart';
+import 'package:submersion/features/buddies/presentation/widgets/buddy_tags_section.dart';
+import 'package:submersion/features/tags/domain/entities/tag.dart';
+import 'package:submersion/features/tags/presentation/providers/tag_link_providers.dart';
 import 'package:submersion/features/equipment/domain/entities/equipment_location.dart';
 import 'package:submersion/features/equipment/domain/services/gear_with_buddy.dart';
 import 'package:submersion/features/equipment/presentation/pages/equipment_location_list_page.dart';
@@ -278,6 +290,33 @@ class _BuddyDetailContent extends ConsumerWidget {
             const SizedBox(height: 24),
           ],
 
+          // Groups and tags (issue #5814), each only when the buddy has some
+          // or the sitting brought the card in.
+          if (!_creating &&
+              (!host._groupsEmpty(ref, buddy) ||
+                  _shows(BuddyCardId.groups))) ...[
+            _framed(
+              BuddyCardId.groups,
+              BuddyGroupsSection(
+                buddyId: buddy.id,
+                shown: host.maybeEditController?.session,
+              ),
+            ),
+            const SizedBox(height: Spacing.s24),
+          ],
+          if (!_creating &&
+              (!host._tagsEmpty(ref, buddy) || _shows(BuddyCardId.tags))) ...[
+            _framed(
+              BuddyCardId.tags,
+              BuddyTagsSection(
+                buddyId: buddy.id,
+                shown: host.maybeEditController?.session,
+                onTagTap: openBuddiesWithTag,
+              ),
+            ),
+            const SizedBox(height: Spacing.s24),
+          ],
+
           // What their buddy card said (issue #3728).
           if (buddy.hasCardDetails) ...[
             _faded(
@@ -318,7 +357,9 @@ class _BuddyDetailContent extends ConsumerWidget {
           if (!_creating)
             GearBoughtFromSection(
               buddyId: buddy.id,
-              title: context.l10n.equipment_boughtFrom_title(buddy.name),
+              title: context.l10n.equipment_boughtFrom_title(
+                buddy.labelWithSuffix,
+              ),
             ),
 
           // Notes
@@ -370,13 +411,8 @@ class _BuddyDetailContent extends ConsumerWidget {
     }
 
     final bar = AppBar(
-      title: Text(buddy.name),
-      actions: [
-        host.lockButton(buddy),
-        // The favourite is set on the header: the bar's star only shows it.
-        BuddyFavoriteButton(isFavorite: buddy.isFavorite),
-        _menu(context, ref),
-      ],
+      title: Text(buddy.labelWithSuffix),
+      actions: [host.lockButton(buddy), _menu(context, ref)],
     );
     return host.editScaffold(
       record: stored,
@@ -411,6 +447,17 @@ class _BuddyDetailContent extends ConsumerWidget {
                   style: Theme.of(context).textTheme.headlineMedium,
                 ),
               ),
+              // The page's one star, beside the name (issue #6081). It saves
+              // at once, locked or not (issue #5298); a buddy not yet
+              // created has nothing to save it on, so its star is set in
+              // the open card and only shows here.
+              if (!_creating)
+                BuddyFavoriteButton(
+                  buddyId: buddy.id,
+                  isFavorite: buddy.isFavorite,
+                )
+              else if (buddy.isFavorite)
+                const BuddyFavoriteBadge(size: 24),
               RecordCardPencil(
                 cardTitle: BuddyCardId.header.localizedDisplayName(
                   context.l10n,
@@ -418,6 +465,16 @@ class _BuddyDetailContent extends ConsumerWidget {
               ),
             ],
           ),
+          // The suffix tells same-named buddies apart (issue #5795); it
+          // sits under the name, muted, never as part of it.
+          if (Buddy.normalizeNameSuffix(buddy.nameSuffix) case final suffix?)
+            Text(
+              suffix,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
         ],
       ),
     );

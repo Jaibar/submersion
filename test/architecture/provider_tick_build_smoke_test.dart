@@ -46,6 +46,7 @@ import 'package:submersion/features/dashboard/presentation/providers/dashboard_p
 import 'package:submersion/features/dashboard/presentation/providers/home_panel_providers.dart';
 import 'package:submersion/features/dive_centers/presentation/providers/dive_center_providers.dart';
 import 'package:submersion/features/dive_computer/presentation/providers/download_providers.dart';
+import 'package:submersion/features/dive_log/presentation/chart_presets/chart_preset_providers.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_computer_providers.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_providers.dart';
 import 'package:submersion/features/dive_log/presentation/providers/dive_summary_providers.dart';
@@ -449,6 +450,10 @@ void main() {
 
   _tickGroup('dive log', [
     (
+      name: 'chartPresetsProvider',
+      read: (c) => c.read(chartPresetsProvider.future),
+    ),
+    (
       name: 'customFieldKeySuggestionsProvider',
       read: (c) => c.read(customFieldKeySuggestionsProvider(_id).future),
     ),
@@ -518,10 +523,7 @@ void main() {
       name: 'diveComputerEventsProvider',
       read: (c) => c.read(diveComputerEventsProvider(_id).future),
     ),
-    (
-      name: 'weeklyOtuProvider',
-      read: (c) => c.read(weeklyOtuProvider(_id).future),
-    ),
+    (name: 'otuRunProvider', read: (c) => c.read(otuRunProvider(_id).future)),
     (
       name: 'residualOtuProvider',
       read: (c) => c.read(residualOtuProvider(_id).future),

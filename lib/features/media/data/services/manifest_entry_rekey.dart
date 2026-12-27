@@ -17,9 +17,12 @@ class ManifestRekeyPlan {
 /// The item a manifest URL shows, independent of the entry key, or null
 /// when the URL does not name one.
 ///
-/// Only a Synology Photos share names its items: share and item id. The URL
+/// Only a Synology Photos share names its items: NAS and item id. The URL
 /// also carries the item's cache key, which changes whenever the file is
-/// rewritten (a corrected capture time does that), while the id stays.
+/// rewritten (a corrected capture time does that), while the id stays, and
+/// the album's share code. The code is left out: an item has the same id in
+/// every album of its NAS, and a row can show its photo through another
+/// album's URL (issue #5983), which must still match its own album's entry.
 ///
 /// Any other feed's URL is no identity. A feed without ids keys an entry on
 /// URL and capture time, so a new key at the same URL is a corrected time
@@ -33,7 +36,7 @@ String? manifestItemIdentity(String url) {
   if (uri == null) return null;
   final id = SynologyShareLink.itemIdOf(uri);
   final link = id == null ? null : SynologyShareLink.tryParseApiUri(uri);
-  return link == null ? null : 'synology|${link.key}|$id';
+  return link == null ? null : 'synology|${link.nasKey}|$id';
 }
 
 /// The items [entries] name, as [manifestItemIdentity] gives them.
@@ -66,17 +69,28 @@ bool keyPassedToAnotherItem(
 /// Whether [entry] cannot be the item [row] shows although both name one
 /// item: a corrected capture time changes neither the file name nor the
 /// pixel size (a turned photo swaps the two sides).
-bool _contradicts(MediaItem row, ManifestEntry entry) {
-  final name = row.originalFilename;
-  final newName = entry.filename;
+bool _contradicts(MediaItem row, ManifestEntry entry) => manifestFilesDisagree(
+  (name: row.originalFilename, width: row.width, height: row.height),
+  (name: entry.filename, width: entry.width, height: entry.height),
+);
+
+/// What a row or a manifest entry says about its file, as far as known.
+typedef ManifestFileFacts = ({String? name, int? width, int? height});
+
+/// Whether [a] and [b] cannot be one file although both name one item: a
+/// corrected capture time changes neither the file name (case aside) nor
+/// the pixel size (a turned photo swaps the two sides). What either does
+/// not know agrees with anything.
+bool manifestFilesDisagree(ManifestFileFacts a, ManifestFileFacts b) {
+  final (name, otherName) = (a.name, b.name);
   if (name != null &&
-      newName != null &&
-      name.toLowerCase() != newName.toLowerCase()) {
+      otherName != null &&
+      name.toLowerCase() != otherName.toLowerCase()) {
     return true;
   }
-  final (w, h, nw, nh) = (row.width, row.height, entry.width, entry.height);
-  if (w == null || h == null || nw == null || nh == null) return false;
-  return !((w == nw && h == nh) || (w == nh && h == nw));
+  final (w, h, ow, oh) = (a.width, a.height, b.width, b.height);
+  if (w == null || h == null || ow == null || oh == null) return false;
+  return !((w == ow && h == oh) || (w == oh && h == ow));
 }
 
 /// Pairs [stale] rows (rows of the subscription whose key the manifest no

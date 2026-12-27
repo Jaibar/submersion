@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:submersion/core/view_only/view_only_mode.dart';
 import 'package:submersion/features/trips/domain/entities/itinerary_day.dart';
 import 'package:submersion/features/trips/domain/entities/trip.dart';
 import 'package:submersion/features/trips/presentation/editing/trip_itinerary_sitting.dart';
@@ -31,18 +32,20 @@ class TripItineraryGenerateButton extends StatelessWidget {
   /// Whether any trip date has no row: answered from the dates, so a
   /// rebuild does not build the rows themselves.
   bool _anyMissing() {
+    // A trip with no dates has no days to generate (issue #5287).
+    final startDate = trip.startDate, endDate = trip.endDate;
+    if (startDate == null || endDate == null) return false;
     final covered = _covered();
-    return tripDaysBetween(
-      trip.startDate,
-      trip.endDate,
-    ).any((d) => !covered.contains(d));
+    return tripDaysBetween(startDate, endDate).any((d) => !covered.contains(d));
   }
 
   List<ItineraryDay> _missing() => missingItineraryDays(days, trip);
 
   @override
   Widget build(BuildContext context) {
-    if (!_anyMissing()) return const SizedBox.shrink();
+    if (!offersLogbookChanges || !_anyMissing()) {
+      return const SizedBox.shrink();
+    }
     final l10n = context.l10n;
     final label = days.isEmpty
         ? l10n.trips_story_generateItinerary

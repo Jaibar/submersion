@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:collection/collection.dart';
@@ -9,9 +10,11 @@ import 'package:submersion/core/platform/app_directories.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/services/database_service.dart';
 import 'package:submersion/features/media/domain/entities/media_item.dart';
+import 'package:submersion/features/media/domain/entities/media_source_type.dart';
 import 'package:submersion/features/marine_life/presentation/providers/species_providers.dart';
 import 'package:submersion/features/media/data/streaming/video_playback_plan.dart';
 import 'package:submersion/features/media/presentation/providers/media_bytes_providers.dart';
+import 'package:submersion/features/media/presentation/providers/network_video_providers.dart';
 import 'package:submersion/features/media/presentation/providers/resolved_asset_providers.dart';
 import 'package:submersion/features/media/presentation/providers/species_media_providers.dart';
 import 'package:submersion/features/media/presentation/providers/url_tab_providers.dart';
@@ -23,7 +26,10 @@ import 'package:submersion/features/settings/presentation/providers/serial_prefe
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:submersion/features/species_id/data/engines/platform_vision_engine.dart';
 import 'package:submersion/features/species_id/data/pack/species_pack_store.dart';
+import 'package:submersion/features/species_id/domain/entities/pack_names.dart';
 import 'package:submersion/features/species_id/data/repositories/identification_crop_repository.dart';
+import 'package:submersion/features/species_id/data/repositories/diver_mark_repository.dart';
+import 'package:submersion/features/species_id/data/repositories/diver_track_repository.dart';
 import 'package:submersion/features/species_id/data/repositories/identification_embedding_repository.dart';
 import 'package:submersion/features/species_id/data/repositories/media_identification_repository.dart';
 import 'package:submersion/core/services/logger_service.dart';
@@ -33,6 +39,7 @@ import 'package:submersion/features/species_id/data/services/identification_clea
 import 'package:submersion/features/species_id/data/services/identification_crop_store.dart';
 import 'package:submersion/features/species_id/data/services/media_identification_service.dart';
 import 'package:submersion/features/species_id/presentation/providers/box_limit_provider.dart';
+import 'package:submersion/features/species_id/presentation/providers/carry_on_providers.dart';
 import 'package:submersion/features/species_id/data/services/named_crop_backfill.dart';
 import 'package:submersion/features/species_id/data/services/network_identification_image.dart';
 import 'package:submersion/features/species_id/data/services/naming_bars_fill.dart';
@@ -47,6 +54,11 @@ import 'package:submersion/features/species_id/domain/entities/vision_analysis.d
 import 'package:submersion/features/species_id/domain/services/identification_rules.dart';
 import 'package:submersion/features/species_id/domain/services/naming_levels.dart';
 import 'package:submersion/features/species_id/domain/services/vision_engine.dart';
+import 'package:submersion/features/species_id/domain/entities/pack_candidate.dart';
+import 'package:submersion/features/species_id/presentation/providers/original_scan_providers.dart';
+import 'package:submersion/features/species_id/presentation/providers/pack_names_providers.dart';
+import 'package:submersion/features/marine_life/presentation/species_display.dart';
+import 'package:submersion/features/species_id/presentation/providers/scan_video_download_providers.dart';
 
 /// Marine life identification (issue #4668).
 
@@ -72,6 +84,18 @@ final speciesPackStoreProvider = Provider<SpeciesPackStore>((ref) {
 final installedSpeciesPackProvider = FutureProvider<InstalledPack?>(
   (ref) => ref.watch(speciesPackStoreProvider).installed(),
 );
+
+/// The installed pack's names in the app's other languages (issue #5448),
+/// none without a pack or without a names file.
+final packNamesProvider = FutureProvider<PackNames>((ref) async {
+  final pack = await ref.watch(installedSpeciesPackProvider.future);
+  if (pack == null) return PackNames.empty;
+  return ref.watch(speciesPackStoreProvider).readNames(pack);
+});
+
+/// [packNamesProvider] for a widget: none until they are read.
+PackNames packNamesNow(WidgetRef ref) =>
+    ref.watch(packNamesProvider).value ?? PackNames.empty;
 
 /// Whether a photo is analysed when it is opened in the viewer. Per device,
 /// on by default.
@@ -145,58 +169,84 @@ final sightingTimingProvider =
       (ref) => SightingTimingNotifier.unstored(SightingTiming.onConfirm),
     );
 
-/// How readily the app suggests a species (issue #4721). Per device,
+/// How readily the app suggests a species (issue #4721).
 /// [NamingLevel.byDefault] until the diver picks one (issue #4789); an id
 /// this version does not know reads as Surer and is kept until another
-/// level is chosen.
-class NamingLevelNotifier extends StateNotifier<NamingLevel>
-    with SerialPreferenceWrites {
-  NamingLevelNotifier(SharedPreferences prefs)
-    : this._stored(prefs, prefs.getString(SettingsKeys.marineLifeNamingLevel));
-
-  NamingLevelNotifier._stored(SharedPreferences prefs, String? id)
-    : _prefs = prefs,
-      _picked = id != null,
-      super(
-        id == null
-            ? NamingLevel.byDefault
-            : NamingLevel.fromId(id) ?? NamingLevel.surer,
-      );
+/// level is chosen. Per diver, synced with the logbook (issue #5844): as a
+/// per-device choice it let two synced devices suggest, and count to review,
+/// different species.
+class NamingLevelNotifier extends StateNotifier<NamingLevel> {
+  /// The diver's [stored] level id from the synced settings, null while the
+  /// diver has never chosen one. [save] stores a new choice; [loaded] gives
+  /// a future that completes once the diver's settings have loaded, before
+  /// which [stored]
+  /// may be the startup placeholder's.
+  NamingLevelNotifier.synced(
+    String? stored, {
+    required Future<void> Function(NamingLevel level) save,
+    required Future<void> Function() loaded,
+  }) : _save = save,
+       _loaded = loaded,
+       _picked = stored != null,
+       super(
+         stored == null
+             ? NamingLevel.byDefault
+             : NamingLevel.fromId(stored) ?? NamingLevel.surer,
+       );
 
   /// Fixed state with nothing behind it, as
   /// [DeviceBadgeToggleNotifier.unstored]. [picked] says whether [level]
   /// stands for a level the diver chose.
   NamingLevelNotifier.unstored(super.level, {required bool picked})
-    : _prefs = null,
+    : _save = null,
+      _loaded = _alreadyLoaded,
       _picked = picked;
 
-  final SharedPreferences? _prefs;
+  final Future<void> Function(NamingLevel level)? _save;
+  final Future<void> Function() _loaded;
   bool _picked;
+
+  static Future<void> _alreadyLoaded() => Future<void>.value();
 
   /// Whether the diver chose the level, rather than it being the default
   /// (issue #4789). It only turns true as the level itself changes, so a
   /// widget watching the level rebuilds with it.
   bool get picked => _picked;
 
+  /// Completes once the level is the diver's own rather than the startup
+  /// placeholder's: a write that decides by the level waits for it.
+  /// Asked for only when a caller awaits it, so a failed settings load
+  /// never leaves an error nobody listens to.
+  Future<void> get loaded => _loaded();
+
   Future<void> setLevel(NamingLevel level) {
     if (state == level) return Future<void>.value();
     _picked = true;
     state = level;
-    final prefs = _prefs;
-    if (prefs == null) return Future<void>.value();
-    return writeInTurn(
-      () => prefs.setString(SettingsKeys.marineLifeNamingLevel, level.id),
-    );
+    return _save?.call(level) ?? Future<void>.value();
   }
 }
 
 /// The default level, unpicked, with no storage behind it;
-/// `rootProviderOverrides` gives it the stored preference.
+/// `rootProviderOverrides` gives it the diver's synced level
+/// ([syncedNamingLevel]).
 final namingLevelNotifierProvider =
     StateNotifierProvider<NamingLevelNotifier, NamingLevel>(
       (ref) =>
           NamingLevelNotifier.unstored(NamingLevel.byDefault, picked: false),
     );
+
+/// [namingLevelNotifierProvider] backed by the diver's settings (issue
+/// #5844), so every device names at the level the diver chose on any of
+/// them. Rebuilt whenever the stored level changes, a sync's included.
+NamingLevelNotifier syncedNamingLevel(Ref ref) {
+  final settings = ref.read(settingsProvider.notifier);
+  return NamingLevelNotifier.synced(
+    ref.watch(settingsProvider.select((s) => s.marineLifeNamingLevel)),
+    save: (level) => settings.setMarineLifeNamingLevel(level.id),
+    loaded: () => settings.settingsLoaded,
+  );
+}
 
 /// The level the installed pack names at for the diver's choice, or null
 /// with no pack (issue #4721). Never waits: while the pack is being read,
@@ -215,7 +265,9 @@ final levelInForceProvider = Provider<LevelInForce?>((ref) {
 });
 
 /// The level in force for a write that must not miss it (tag
-/// reconciliation, issue #4721): none at once for Surer, which reads as the
+/// reconciliation, issue #4721), at the level the diver chose once the
+/// diver's settings have loaded (issue #5844), throwing when they cannot
+/// be: none for Surer, which reads as the
 /// stored flags; otherwise the pack's level once it is read, waiting
 /// up to [wait] for a read still under way, a first one or one again after
 /// an install, an update or an adopted manifest. None at once when the pack
@@ -228,6 +280,14 @@ Future<LevelInForce?> awaitLevelInForce(
   ProviderContainer container, {
   Duration wait = const Duration(seconds: 5),
 }) async {
+  // The diver's own level, not the startup placeholder's: a reconcile
+  // decided at the default would accept at a level the diver did not choose.
+  // Not bounded by [wait], which is for a pack read: a slow settings load
+  // cut short would fall back to that default. The load ends, landing or
+  // failing, as every settings change waits for it to. A failed one leaves
+  // the default in the diver's place, so it is not caught: the level is
+  // unknown, and the reconcile that awaits this writes nothing.
+  await container.read(namingLevelNotifierProvider.notifier).loaded;
   final chosen = container.read(namingLevelNotifierProvider);
   // Surer is in force on any pack and reads as the stored flags, so there
   // is nothing to wait for; nor is there where no model can run (issue
@@ -260,6 +320,17 @@ final identificationEmbeddingRepositoryProvider =
       (ref) => IdentificationEmbeddingRepository(),
     );
 
+/// Each photo's check for divers, on this device (issue #5887).
+final diverMarkRepositoryProvider = Provider<DiverMarkRepository>(
+  (ref) => DiverMarkRepository(),
+);
+
+/// Each video's check for divers and its diver tracks, on this device
+/// (issue #5887).
+final diverTrackRepositoryProvider = Provider<DiverTrackRepository>(
+  (ref) => DiverTrackRepository(),
+);
+
 /// The crops of named identifications, synced with the logbook (issue
 /// #4876).
 final identificationCropRepositoryProvider =
@@ -283,6 +354,7 @@ final identificationCleanupProvider = Provider<IdentificationCleanup>(
     identifications: ref.watch(mediaIdentificationRepositoryProvider),
     embeddings: ref.watch(identificationEmbeddingRepositoryProvider),
     crops: ref.watch(identificationCropStoreProvider),
+    divers: ref.watch(diverMarkRepositoryProvider),
     deviceId: syncDeviceIdOrNull,
   ),
 );
@@ -301,14 +373,22 @@ Future<void> sweepIdentificationOrphansAtLaunch(
 /// The marine life steps at app start, one after another (issue #4876):
 /// the orphan sweep first, so the crop backfill never moves a crop of
 /// media the sweep is purging into the logbook and publishes it again;
-/// then the naming bars, then the backfill. Never throws.
+/// then the naming bars, then the backfill, and last the pack species'
+/// names. Never throws.
 Future<void> runIdentificationLaunchSteps(ProviderContainer container) async {
+  // Fixed before anything can start a scan (issue #5334): a scan begun
+  // from here on is one this version carries on.
+  await initCarryOnCutoffAtLaunch(container);
   await sweepIdentificationOrphansAtLaunch(
     container.read(identificationCleanupProvider),
   );
   await fillIdentificationNamingBarsAtLaunch(container);
   await backfillNamedCropsAtLaunch(container);
   await trimVideoCropsAtLaunch(container);
+  await resumeUnfinishedScansAtLaunch(container);
+  // Names republished for the installed pack, then species still named in
+  // a pack candidate's English name take the app's language's (#5448).
+  await namePackSpeciesAtLaunch(container);
 }
 
 /// Trims every video this device analysed down to the crops it keeps
@@ -374,8 +454,18 @@ final Provider<MediaIdentificationService> mediaIdentificationServiceProvider =
         identifications: identifications,
         embeddings: ref.watch(identificationEmbeddingRepositoryProvider),
         crops: ref.watch(identificationCropStoreProvider),
+        divers: ref.watch(diverMarkRepositoryProvider),
+        diverTracks: ref.watch(diverTrackRepositoryProvider),
         resolveImage: (item) => identificationImageOf(ref, item),
         resolveVideo: (item) => ref.read(videoFileReaderProvider(item).future),
+        // A scan the diver left carries on from a copy here (issue #5334).
+        resolveStoredVideo: (item) => storedVideoFileOf(ref, item),
+        originalScans: ref.watch(originalScanRecordProvider),
+        originalPlayable: hasPlayableOriginal,
+        holdVideo: (item) =>
+            holdNetworkVideo(ref.read(networkVideoCacheProvider), item),
+        holds: ref.watch(backgroundHoldsProvider),
+        isForeground: appInForeground,
         taggedSpecies: identifications.taggedSpecies,
         videoRuns: () => visionVideoRuns(defaultTargetPlatform),
         enabled: () =>
@@ -413,6 +503,18 @@ final Provider<MediaIdentificationService> mediaIdentificationServiceProvider =
 final videoFileReaderProvider =
     FutureProvider.family<VideoFileReader?, MediaItem>(
       (ref, item) async {
+        // A photo service's video streams to the player and is never kept
+        // here, so the diver's Analyse downloads an Immich one for the scan
+        // (Lightroom keeps only a poster: no reader).
+        if (item.isVideo &&
+            item.sourceType == MediaSourceType.serviceConnector) {
+          final resolving = ref.keepAlive();
+          try {
+            return await immichScanVideoReaderOf(ref, item);
+          } finally {
+            resolving.close();
+          }
+        }
         // Only the playback the player on screen holds: resolving one here
         // could fetch a whole original the diver never played (a load that
         // failed, a cache that let it go). A scan downloads nothing. The
@@ -429,11 +531,19 @@ final videoFileReaderProvider =
         final resolving = ref.keepAlive();
         try {
           final access = ref.read(videoFileAccessProvider);
-          final playback = await ref.read(videoPlaybackProvider(held).future);
+          // Never waits for an original: the whole queue would wait with it.
+          final playback = await playbackUnlessDownloading(ref, held);
           if (playback is! FilePlayback) return null;
           final path = playback.path;
-          return <T>(Future<T> Function(String path) read) =>
-              access<T>(path: path, bookmarkRef: held.bookmarkRef, read: read);
+          return readerOfVersion(
+            held,
+            path,
+            <T>(Future<T> Function(String path) read) => access<T>(
+              path: path,
+              bookmarkRef: held.bookmarkRef,
+              read: read,
+            ),
+          );
         } finally {
           resolving.close();
         }
@@ -582,8 +692,34 @@ final Provider<AutoApplier> autoApplierProvider = Provider<AutoApplier>(
 );
 
 final suggestionAcceptorProvider = Provider<SuggestionAcceptor>(
-  (ref) => SuggestionAcceptor(species: ref.watch(speciesRepositoryProvider)),
+  (ref) => SuggestionAcceptor(
+    species: ref.watch(speciesRepositoryProvider),
+    nameFor: (candidate) => packCandidateNameNow(ref, candidate),
+  ),
 );
+
+/// [candidate]'s name in the app's language as it is now (issue #5448):
+/// the installed pack's, else the English name. Read when called, once the
+/// diver's settings have loaded, so it follows the language and the pack,
+/// and never throws.
+Future<String> packCandidateNameNow(Ref ref, PackCandidate candidate) async {
+  // The diver's language, not the placeholder's before their settings
+  // load; English when they cannot be read.
+  if (!await awaitCurrentDiverSettings(ref)) return candidate.commonName;
+  final names = await ref
+      .read(packNamesProvider.future)
+      .catchError((Object _) => PackNames.empty);
+  // As the screens resolve it, so the name is the one the diver was shown.
+  final l10n = l10nAsShown(ref.read(localeProvider));
+  // A catalogue candidate is named as its suggestion shows it: the app's
+  // own translation (its catalogue row may be gone, so one of the diver's
+  // own is made in its place).
+  final catalogId = candidate.catalogId;
+  if (catalogId != null) {
+    return localizedSpeciesName(l10n, catalogId, candidate.commonName);
+  }
+  return localizedCandidateName(candidate, names, l10n.localeName);
+}
 
 /// The crop of an identification: a file analysed here, or a named one's
 /// from the logbook, whichever device analysed it (issue #4876); null when

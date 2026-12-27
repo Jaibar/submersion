@@ -19,6 +19,8 @@ import 'package:submersion/features/media/domain/entities/photo_record.dart';
 import 'package:submersion/features/media/domain/value_objects/photo_tag_edits.dart';
 import 'package:submersion/features/media/presentation/editing/photo_edit_fields.dart';
 import 'package:submersion/features/media/domain/entities/species_tag_chip.dart';
+import 'package:submersion/features/media/presentation/widgets/media_change_species_section.dart';
+import 'package:submersion/features/media/presentation/helpers/playhead_interpolator.dart';
 import 'package:submersion/features/media/presentation/providers/species_media_providers.dart';
 import 'package:submersion/features/media/presentation/widgets/media_species_sheet.dart';
 import 'package:submersion/features/species_id/domain/entities/label_mode.dart';
@@ -30,7 +32,10 @@ import 'package:submersion/features/species_id/presentation/widgets/identificati
 import 'package:submersion/features/species_id/presentation/widgets/track_label_view.dart';
 import 'package:submersion/features/species_id/presentation/widgets/video_identification_layer.dart';
 import 'package:submersion/shared/widgets/record_editing/edit_session.dart';
+import 'package:submersion/features/species_id/presentation/providers/video_diver_providers.dart';
+import 'package:submersion/features/species_id/domain/entities/diver_track.dart';
 
+import '../data/media_identification_service_fixtures.dart';
 import '../../../helpers/mock_providers.dart';
 import '../../../helpers/test_app.dart';
 import '../../media/presentation/support/media_widget_harness.dart';
@@ -81,6 +86,12 @@ const _rockBeauty = Species(
   category: SpeciesCategory.fish,
 );
 
+const _blueTang = Species(
+  id: 'sp_blue_tang',
+  commonName: 'Blue Tang',
+  category: SpeciesCategory.fish,
+);
+
 void main() {
   late RecordingIdentificationService service;
   late _Tagging tagging;
@@ -120,9 +131,19 @@ void main() {
     EditSession<PhotoRecord>? sitting,
     double bottomInset = 0,
     LabelMode mode = LabelMode.names,
+    List<DiverTrack> diverTracks = const [],
   }) async {
     playerTaps = 0;
-    playback.value = playback.value.copyWith(isPlaying: playing);
+    // Playing, the labels' playhead glides up to maxLead on from the last
+    // report; reported that much earlier it rests on the same 1500 ms frame
+    // as a paused video, clear of the track's last sample, where a label
+    // has faded out (issue #5375).
+    playback.value = playback.value.copyWith(
+      isPlaying: playing,
+      position: playing
+          ? const Duration(milliseconds: 1500) - PlayheadInterpolator.maxLead
+          : const Duration(milliseconds: 1500),
+    );
     final overrides = await getBaseOverrides();
     await tester.pumpWidget(
       testApp(
@@ -132,11 +153,19 @@ void main() {
           videoTracksProvider('v1').overrideWith(
             (ref) async => tracks ?? [confident, suggestion, unnamed],
           ),
+          videoDiverTracksProvider(
+            'v1',
+          ).overrideWith((ref) async => diverTracks),
+          installedSpeciesPackProvider.overrideWith(
+            (ref) async => pack(people: true).pack,
+          ),
           mediaTagChipsProvider('v1').overrideWith(
             (ref) =>
                 tagsLoading ? Completer<List<SpeciesTagChip>>().future : chips,
           ),
-          allSpeciesProvider.overrideWith((ref) async => const [_rockBeauty]),
+          allSpeciesProvider.overrideWith(
+            (ref) async => const [_rockBeauty, _blueTang],
+          ),
           mediaIdentificationServiceProvider.overrideWithValue(service),
           speciesTaggingServiceProvider.overrideWithValue(tagging),
           suggestionAcceptorProvider.overrideWithValue(FakeAcceptor()),
@@ -189,6 +218,35 @@ void main() {
 
   Finder pill(String id) => find.byKey(ValueKey('video_label_pill_$id'));
   Finder dot(String id) => find.byKey(ValueKey('video_label_dot_$id'));
+
+  group('divers (issue #5887)', () {
+    testWidgets('an unnamed fish dot under a diver is hidden', (tester) async {
+      diverDetectionEnabled = true;
+      addTearDown(resetDiverDetectionEnabled);
+      await pump(
+        tester,
+        diverTracks: [
+          DiverTrack(
+            id: 'd',
+            mediaId: 'v1',
+            startMs: unnamed.startMs!,
+            endMs: unnamed.endMs!,
+            score: 0.8,
+            path: unnamed.path,
+          ),
+        ],
+      );
+      expect(dot('c'), findsNothing);
+      expect(pill('a'), findsOneWidget);
+    });
+
+    testWidgets('without a diver there the dot shows', (tester) async {
+      diverDetectionEnabled = true;
+      addTearDown(resetDiverDetectionEnabled);
+      await pump(tester);
+      expect(dot('c'), findsOneWidget);
+    });
+  });
 
   group('by labels mode (issue #4825)', () {
     testWidgets('all life dots an unnamed fish while the video plays', (
@@ -519,6 +577,39 @@ void main() {
     semantics.dispose();
   });
 
+  testWidgets('a species change held in the sitting names the pill at once', (
+    tester,
+  ) async {
+    final session = EditSession<PhotoRecord>(
+      PhotoRecord(
+        item: testMediaItem(id: 'v1', mediaType: MediaType.video),
+        species: const [_rockBeautyTag],
+        people: const [],
+      ),
+    );
+    addTearDown(session.dispose);
+    await pump(
+      tester,
+      tracks: [
+        track(
+          'a',
+          decision: IdentificationDecision.accepted,
+          decidedSpeciesId: 'sp_rock_beauty',
+        ),
+      ],
+      chips: const [_rockBeautyTag],
+      playing: true,
+      sitting: session,
+    );
+    expect(find.text('Rock Beauty'), findsOneWidget);
+
+    holdSpeciesChanged(session, _rockBeautyTag, _blueTang);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Blue Tang'), findsOneWidget);
+    expect(find.text('Rock Beauty'), findsNothing);
+  });
+
   testWidgets('labels follow a sitting\'s held tags, and Cancel puts them '
       'back', (tester) async {
     final session = EditSession<PhotoRecord>(
@@ -617,6 +708,47 @@ void main() {
     expect(pillRect.left, greaterThanOrEqualTo(layer.left));
   });
 
+  group('a label fades in and out at its track\'s ends (issue #5375)', () {
+    /// The opacities [part] is drawn under, nearest first.
+    List<double> opacities(WidgetTester tester, Finder part) => [
+      for (final o in tester.widgetList<Opacity>(
+        find.ancestor(of: part, matching: find.byType(Opacity)),
+      ))
+        o.opacity,
+    ];
+
+    testWidgets('halfway through the fade in, line, dot and pill are '
+        'half drawn', (tester) async {
+      await pump(tester, tracks: [confident]);
+      // Paused, the playhead goes where the player reports.
+      playback.value = playback.value.copyWith(
+        position: const Duration(milliseconds: 1075),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        opacities(tester, find.byType(TrackPill)).first,
+        closeTo(0.5, 0.01),
+      );
+      expect(
+        opacities(tester, find.byType(TrackDot)).first,
+        closeTo(0.5, 0.01),
+      );
+      expect(
+        opacities(tester, find.byType(TrackLine)).first,
+        closeTo(0.5, 0.01),
+      );
+    });
+
+    testWidgets('faded in, the label is drawn in full', (tester) async {
+      await pump(tester, tracks: [confident]);
+      expect(find.byType(TrackPill), findsOneWidget);
+      expect(
+        opacities(tester, find.byType(TrackPill)).where((o) => o < 1),
+        isEmpty,
+      );
+    });
+  });
+
   testWidgets('a pill with room is centred on its dot', (tester) async {
     await pump(
       tester,
@@ -640,12 +772,16 @@ void main() {
   testWidgets('playing, a label glides between the player\'s position '
       'reports (issue #4759)', (tester) async {
     await pump(tester, tracks: [confident], playing: true);
-    // Back to the fish's first moment: the player reports only every
-    // 100 ms or so, and no report comes during these frames. The fish's dot
-    // is measured, as its long name pins the pill to the video's edge.
+    // Back near the fish's first moment, as its label fades in, paused
+    // there and played on: the player reports only every 100 ms or so, and
+    // no report comes during these frames. The fish's dot is measured, as
+    // its long name pins the pill to the video's edge.
     playback.value = playback.value.copyWith(
-      position: const Duration(milliseconds: 1000),
+      position: const Duration(milliseconds: 1100),
+      isPlaying: false,
     );
+    await tester.pump();
+    playback.value = playback.value.copyWith(isPlaying: true);
     await tester.pump();
     final xs = <double>[];
     for (var k = 0; k < 4; k++) {

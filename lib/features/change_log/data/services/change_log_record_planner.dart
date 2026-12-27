@@ -173,6 +173,64 @@ class ChangeLogRecordPlanner {
     );
   }
 
+  /// A profile re-parse can demote the original while keeping it as an
+  /// edit's parent. Its activation and the replacement's removal are one
+  /// change. A partial undo must keep both if the replacement has changed.
+  Future<
+    ({List<ChangeLogRevertItem> edits, List<ChangeLogRevertItem> removals})
+  >
+  pairProfileActivations(
+    List<ChangeLogRevertItem> edits,
+    List<ChangeLogRevertItem> removals,
+  ) async {
+    final activations = <ChangeLogRevertItem, String>{};
+    for (final item in edits) {
+      if (item.event.table != _profileTable ||
+          item.column != 'is_primary' ||
+          !_isTrue(item.target) ||
+          _isTrue(item.logged)) {
+        continue;
+      }
+      final key = await _liveReadingKey(item.event);
+      if (key != null) activations[item] = key;
+    }
+    if (activations.isEmpty) return (edits: edits, removals: removals);
+
+    final replacements = <ChangeLogRevertItem, String>{};
+    for (final item in removals) {
+      if (item.event.table != _profileTable) continue;
+      final key = await _liveReadingKey(item.event);
+      if (key != null) replacements[item] = key;
+    }
+    final pairedKeys = activations.values.toSet().intersection(
+      replacements.values.toSet(),
+    );
+    final blocked = <String>{};
+    final changed = <String>{};
+    for (final entry in {...activations, ...replacements}.entries) {
+      if (!pairedKeys.contains(entry.value)) continue;
+      if (entry.key.isBlocked) {
+        blocked.add(entry.value);
+      } else if (entry.key.changedSince) {
+        changed.add(entry.value);
+      }
+    }
+
+    ChangeLogRevertItem pair(ChangeLogRevertItem item, String? key) {
+      if (item.isBlocked) return item;
+      if (blocked.contains(key)) {
+        return item.copyWith(block: ChangeLogBlock.inUse);
+      }
+      if (changed.contains(key)) return item.copyWith(changedSince: true);
+      return item;
+    }
+
+    return (
+      edits: [for (final item in edits) pair(item, activations[item])],
+      removals: [for (final item in removals) pair(item, replacements[item])],
+    );
+  }
+
   /// The reading key of the live row [event] created, null when it has gone
   /// or its table has no readings.
   Future<String?> _liveReadingKey(ChangeLogEvent event) async {
@@ -254,10 +312,12 @@ class ChangeLogRecordPlanner {
 
   /// Removals for the inserts among [events]. A record that has already gone
   /// has nothing left to remove. [releasing] are the links the same revert
-  /// takes back (see [settleRemovals]).
+  /// takes back (see [settleRemovals]). An event of the entry itself after
+  /// [plannedUpTo] is a change since, as any other entry's is.
   Future<List<ChangeLogRevertItem>> planRemovals(
     List<ChangeLogEvent> events, {
     Map<String, Object?> releasing = const {},
+    int? plannedUpTo,
   }) async {
     final created = <ChangeLogEvent>[];
     final changed = <String>{};
@@ -267,7 +327,7 @@ class ChangeLogRecordPlanner {
         continue;
       }
       created.add(event);
-      if (await _changedSince(event)) changed.add(_keyOf(event));
+      if (await _changedSince(event, plannedUpTo)) changed.add(_keyOf(event));
     }
     // A dive skipped because it was edited keeps what belongs to it, so its
     // children count as changed along with it.
@@ -363,17 +423,18 @@ class ChangeLogRecordPlanner {
   }
 
   /// Whether anything happened to the record, or to a row that belongs to
-  /// it, after [event]'s entry.
-  Future<bool> _changedSince(ChangeLogEvent event) async {
+  /// it, after [event]'s entry, or in it after [plannedUpTo].
+  Future<bool> _changedSince(ChangeLogEvent event, int? plannedUpTo) async {
     final later = await _db
         .customSelect(
           'SELECT 1 FROM change_log_events WHERE id > ? '
-          'AND (operation_id IS NULL OR operation_id != ?) '
+          'AND (operation_id IS NULL OR operation_id != ? OR id > ?) '
           'AND ((table_name = ? AND record_id = ?) '
           'OR (root_table = ? AND root_id = ?)) LIMIT 1',
           variables: [
             Variable<int>(event.id),
             Variable<String>(event.operationId),
+            Variable<int>(plannedUpTo),
             Variable<String>(event.table),
             Variable<String>(event.recordId),
             Variable<String>(event.table),

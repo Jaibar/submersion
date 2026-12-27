@@ -140,12 +140,25 @@ class Dive extends Equatable {
   final CurrentStrength? currentStrength;
   final double? swellHeight; // meters
 
+  /// Low end of a swell range in meters, inclusive (v425, issue #5197).
+  /// Set when the diver picked a band instead of a height; never together
+  /// with [swellHeight].
+  final double? swellMinMeters;
+
+  /// High end of a swell range in meters, exclusive.
+  final double? swellMaxMeters;
+
   /// The sea state at the surface in the diver's words, such as "Calm" or
   /// "Choppy" (#3229).
   final String? surfaceConditions;
   final EntryMethod? entryMethod;
   final EntryMethod? exitMethod;
   final WaterType? waterType;
+
+  /// The exposure protection worn, recorded on the dive (issue #5144). Null
+  /// when not recorded. A suit in [gear] still says what the suit was; this
+  /// covers a dive whose suit is not a gear item, such as a rental.
+  final ExposureProtection? exposureProtection;
   // Altitude for altitude diving
   final double? altitude; // meters above sea level
   // Surface pressure for altitude/weather corrections
@@ -186,6 +199,10 @@ class Dive extends Equatable {
   // Post-dive weighting feedback (v104); magnitude in kg, direction implied.
   final WeightingFeedback? weightingFeedback;
   final double? weightingFeedbackKg;
+  // What the diver paid for this dive on its own (v414, issue #5286), in
+  // [costCurrency] (null: the diver's default currency).
+  final double? cost;
+  final String? costCurrency;
   // Favorites and tags (v1.1/v1.5)
   final bool isFavorite;
 
@@ -218,6 +235,11 @@ class Dive extends Equatable {
   /// dialog or an agent; saving a dive never rewrites it. Carried by the UDDF
   /// backup so a restored dive keeps its media where the diver put it.
   final int mediaTimeOffsetSeconds;
+
+  /// The photo chosen to stand for this dive (issue #2023), or null. A soft
+  /// reference: `CoverPhotoRepository` decides whether it still qualifies.
+  /// Written only by the cover writer, never by a general save.
+  final String? coverMediaId;
   final List<Tag> tags;
 
   // Dive mode (v1.5) - OC, CCR, or SCR
@@ -276,6 +298,10 @@ class Dive extends Equatable {
   final CurrentDirection? windDirection;
   final CloudCover? cloudCover;
   final Precipitation? precipitation;
+
+  /// Fog, haze, storm or thunderstorm, any combination (issue #5578). Empty
+  /// when none was recorded.
+  final Set<WeatherCondition> weatherConditions;
   final double? humidity; // 0-100
   final String? weatherDescription;
 
@@ -332,10 +358,13 @@ class Dive extends Equatable {
     this.currentDirection,
     this.currentStrength,
     this.swellHeight,
+    this.swellMinMeters,
+    this.swellMaxMeters,
     this.surfaceConditions,
     this.entryMethod,
     this.exitMethod,
     this.waterType,
+    this.exposureProtection,
     this.altitude,
     this.surfacePressure,
     this.surfaceInterval,
@@ -353,12 +382,15 @@ class Dive extends Equatable {
     this.weights = const [],
     this.weightingFeedback,
     this.weightingFeedbackKg,
+    this.cost,
+    this.costCurrency,
     this.isFavorite = false,
     this.excludedFromStats = false,
     this.excludedFromGasStats = false,
     this.gasSwitchesEdited = false,
     this.handSetFields,
     this.mediaTimeOffsetSeconds = 0,
+    this.coverMediaId,
     this.tags = const [],
     // CCR/SCR fields (v1.5)
     this.diveMode = DiveMode.oc,
@@ -392,6 +424,7 @@ class Dive extends Equatable {
     this.windDirection,
     this.cloudCover,
     this.precipitation,
+    this.weatherConditions = const {},
     this.humidity,
     this.weatherDescription,
     this.weatherCode,
@@ -454,6 +487,10 @@ class Dive extends Equatable {
   /// Requires [site] to be hydrated; a dive loaded without its site reports
   /// only its own value.
   EntryMethod? get effectiveEntryMethod => entryMethod ?? site?.soleEntryMethod;
+
+  /// The stored swell range, or null when the dive has none.
+  MetreRange? get swellRange =>
+      MetreRange.fromColumns(swellMinMeters, swellMaxMeters);
 
   /// The stored visibility range, or null when the dive has none.
   VisibilityRange? get visibilityRange =>
@@ -676,9 +713,10 @@ class Dive extends Equatable {
 
   /// The underwater part of the recording, which [sac] and [rmvFor] divide by
   /// (issue #2930), stretched over the [surfaceBreathing] the cache found:
-  /// from the profile when this dive carries one, else [storedGasUse]. Null
-  /// when there is no surface time at either end to leave out, and then the
-  /// rates use [measuredRuntime] and [avgDepth] as they are.
+  /// from the profile when this dive carries one, else [storedGasUse].
+  /// Surface intervals in the middle of the dive are left out too (issue
+  /// #5308). Null without a profile or a stored window, and then the rates
+  /// use [measuredRuntime] and [avgDepth] as they are.
   /// `gasUseSecondsSql` and `gasUseAvgDepthSql` are the SQL forms.
   GasUse? get gasUse {
     if (profile.length < 2) return storedGasUse;
@@ -708,17 +746,22 @@ class Dive extends Equatable {
   /// [measuredRuntime], cut to [gasUse] when that is shorter (a runtime
   /// already shortened by hand is not cut twice), at the depth of [gasUse],
   /// else the recorded [avgDepth]. Null when no rate can be given: a
-  /// rebreather, no runtime or no average depth. Each rate checks its own
+  /// rebreather, no runtime or no average depth. Without a [gasUse] to give
+  /// the depth, a recorded average depth of 0 is none recorded, as the SQL
+  /// rates read it (`avg_depth > 0`, issue #5308). Each rate checks its own
   /// cylinders.
   ({double minutes, double avgPressureBar})? _consumptionBasis(
     int surfaceSeconds,
   ) {
     final runtime = measuredRuntime;
     final recordedDepth = avgDepth;
-    if (isRebreather || runtime == null || recordedDepth == null) {
+    final use = gasUse;
+    if (isRebreather ||
+        runtime == null ||
+        recordedDepth == null ||
+        (use == null && recordedDepth <= 0)) {
       return null;
     }
-    final use = gasUse;
     final seconds = use == null
         ? runtime.inSeconds
         : math.min(use.seconds, runtime.inSeconds);
@@ -758,6 +801,14 @@ class Dive extends Equatable {
   /// inflation bottle (issue #4243). Gas calculations start from these;
   /// [tanks] is what the dive lists.
   List<DiveTank> get breathingTanks => multi.breathingTanks(tanks);
+
+  /// The cylinders a plan may hold, in order: breathed, and a cylinder the
+  /// planner can size gas from, so neither a suit inflation bottle nor a
+  /// surface supply hose (issue #5753). See [TankRole.isPlannable].
+  List<DiveTank> get plannableTanks => [
+    for (final tank in tanks)
+      if (tank.role.isPlannable) tank,
+  ];
 
   /// The cylinder whose bar the pressure lane ([sac]) is expressed in, and
   /// the one whose volume converts an unattributed SAC segment to L/min:
@@ -941,6 +992,10 @@ class Dive extends Equatable {
     bool clearCurrentStrength = false,
     double? swellHeight,
     bool clearSwellHeight = false,
+    double? swellMinMeters,
+    bool clearSwellMinMeters = false,
+    double? swellMaxMeters,
+    bool clearSwellMaxMeters = false,
     String? surfaceConditions,
     bool clearSurfaceConditions = false,
     EntryMethod? entryMethod,
@@ -949,6 +1004,8 @@ class Dive extends Equatable {
     bool clearExitMethod = false,
     WaterType? waterType,
     bool clearWaterType = false,
+    ExposureProtection? exposureProtection,
+    bool clearExposureProtection = false,
     double? altitude,
     bool clearAltitude = false,
     double? surfacePressure,
@@ -974,12 +1031,16 @@ class Dive extends Equatable {
     List<DiveWeight>? weights,
     WeightingFeedback? weightingFeedback,
     double? weightingFeedbackKg,
+    double? cost,
+    String? costCurrency,
     bool? isFavorite,
     bool? excludedFromStats,
     bool? excludedFromGasStats,
     bool? gasSwitchesEdited,
     String? handSetFields,
     int? mediaTimeOffsetSeconds,
+    String? coverMediaId,
+    bool clearCoverMediaId = false,
     List<Tag>? tags,
     // CCR/SCR fields
     DiveMode? diveMode,
@@ -1021,6 +1082,8 @@ class Dive extends Equatable {
     bool clearScrubber = false,
     bool clearWeightingFeedback = false,
     bool clearWeightingFeedbackKg = false,
+    bool clearCost = false,
+    bool clearCostCurrency = false,
     bool clearWeightAmount = false,
     bool clearWeightType = false,
     // Training courses
@@ -1039,6 +1102,7 @@ class Dive extends Equatable {
     bool clearCloudCover = false,
     Precipitation? precipitation,
     bool clearPrecipitation = false,
+    Set<WeatherCondition>? weatherConditions,
     double? humidity,
     bool clearHumidity = false,
     String? weatherDescription,
@@ -1108,12 +1172,21 @@ class Dive extends Equatable {
           ? null
           : (currentStrength ?? this.currentStrength),
       swellHeight: clearSwellHeight ? null : (swellHeight ?? this.swellHeight),
+      swellMinMeters: clearSwellMinMeters
+          ? null
+          : (swellMinMeters ?? this.swellMinMeters),
+      swellMaxMeters: clearSwellMaxMeters
+          ? null
+          : (swellMaxMeters ?? this.swellMaxMeters),
       surfaceConditions: clearSurfaceConditions
           ? null
           : (surfaceConditions ?? this.surfaceConditions),
       entryMethod: clearEntryMethod ? null : (entryMethod ?? this.entryMethod),
       exitMethod: clearExitMethod ? null : (exitMethod ?? this.exitMethod),
       waterType: clearWaterType ? null : (waterType ?? this.waterType),
+      exposureProtection: clearExposureProtection
+          ? null
+          : (exposureProtection ?? this.exposureProtection),
       altitude: clearAltitude ? null : (altitude ?? this.altitude),
       surfacePressure: clearSurfacePressure
           ? null
@@ -1139,6 +1212,10 @@ class Dive extends Equatable {
       weightingFeedbackKg: clearWeightingFeedbackKg
           ? null
           : (weightingFeedbackKg ?? this.weightingFeedbackKg),
+      cost: clearCost ? null : (cost ?? this.cost),
+      costCurrency: clearCostCurrency
+          ? null
+          : (costCurrency ?? this.costCurrency),
       isFavorite: isFavorite ?? this.isFavorite,
       excludedFromStats: excludedFromStats ?? this.excludedFromStats,
       excludedFromGasStats: excludedFromGasStats ?? this.excludedFromGasStats,
@@ -1146,6 +1223,9 @@ class Dive extends Equatable {
       handSetFields: handSetFields ?? this.handSetFields,
       mediaTimeOffsetSeconds:
           mediaTimeOffsetSeconds ?? this.mediaTimeOffsetSeconds,
+      coverMediaId: clearCoverMediaId
+          ? null
+          : (coverMediaId ?? this.coverMediaId),
       tags: tags ?? this.tags,
       // CCR/SCR fields
       diveMode: diveMode ?? this.diveMode,
@@ -1195,6 +1275,7 @@ class Dive extends Equatable {
       precipitation: clearPrecipitation
           ? null
           : (precipitation ?? this.precipitation),
+      weatherConditions: weatherConditions ?? this.weatherConditions,
       humidity: clearHumidity ? null : (humidity ?? this.humidity),
       weatherDescription: clearWeatherDescription
           ? null
@@ -1256,10 +1337,13 @@ class Dive extends Equatable {
     currentDirection,
     currentStrength,
     swellHeight,
+    swellMinMeters,
+    swellMaxMeters,
     surfaceConditions,
     entryMethod,
     exitMethod,
     waterType,
+    exposureProtection,
     altitude,
     surfacePressure,
     surfaceInterval,
@@ -1277,12 +1361,15 @@ class Dive extends Equatable {
     weights,
     weightingFeedback,
     weightingFeedbackKg,
+    cost,
+    costCurrency,
     isFavorite,
     excludedFromStats,
     excludedFromGasStats,
     gasSwitchesEdited,
     handSetFields,
     mediaTimeOffsetSeconds,
+    coverMediaId,
     tags,
     // CCR/SCR fields
     diveMode,
@@ -1316,6 +1403,7 @@ class Dive extends Equatable {
     windDirection,
     cloudCover,
     precipitation,
+    weatherConditions,
     humidity,
     weatherDescription,
     weatherCode,
@@ -1542,6 +1630,11 @@ class MarineSighting extends Equatable {
   final String speciesId;
   final String speciesName;
 
+  /// Whether it names a group of animals, not a species (issue #5692). Read
+  /// for documents that list what was seen; false where the species entry
+  /// was not read.
+  final bool isGroup;
+
   /// Seen, a REEF group, or [SightingAbundance.exact] with [count].
   final SightingAbundance abundance;
 
@@ -1557,6 +1650,7 @@ class MarineSighting extends Equatable {
     required this.id,
     required this.speciesId,
     required this.speciesName,
+    this.isGroup = false,
     this.abundance = SightingAbundance.seen,
     this.count = 1,
     this.notes = '',
@@ -1570,6 +1664,7 @@ class MarineSighting extends Equatable {
     String? id,
     String? speciesId,
     String? speciesName,
+    bool? isGroup,
     SightingAbundance? abundance,
     int? count,
     String? notes,
@@ -1579,6 +1674,7 @@ class MarineSighting extends Equatable {
       id: id ?? this.id,
       speciesId: speciesId ?? this.speciesId,
       speciesName: speciesName ?? this.speciesName,
+      isGroup: isGroup ?? this.isGroup,
       abundance: abundance ?? this.abundance,
       count: count ?? this.count,
       notes: notes ?? this.notes,
@@ -1591,6 +1687,7 @@ class MarineSighting extends Equatable {
     id,
     speciesId,
     speciesName,
+    isGroup,
     abundance,
     count,
     notes,

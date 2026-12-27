@@ -2,229 +2,61 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:go_router/go_router.dart';
 import 'package:submersion/core/presentation/widgets/ocean_background.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/features/buddies/domain/entities/buddy.dart';
 import 'package:submersion/features/buddies/presentation/providers/buddy_providers.dart';
-import 'package:submersion/features/checklists/presentation/providers/checklist_providers.dart';
-import 'package:submersion/features/courses/presentation/providers/course_requirement_providers.dart';
 import 'package:submersion/features/dashboard/presentation/home_panels.dart';
 import 'package:submersion/features/dashboard/presentation/home_presets.dart';
-import 'package:submersion/features/dashboard/presentation/pages/dashboard_page.dart';
 import 'package:submersion/features/dashboard/presentation/panels/conditional_panels.dart';
 import 'package:submersion/features/dashboard/presentation/panels/first_dive_panel.dart';
 import 'package:submersion/features/dashboard/presentation/panels/key_numbers_panel.dart';
 import 'package:submersion/features/dashboard/presentation/panels/recent_dives_panel.dart';
-import 'package:submersion/features/dashboard/presentation/providers/dashboard_providers.dart';
 import 'package:submersion/features/dashboard/presentation/providers/gauge_providers.dart';
 import 'package:submersion/features/dashboard/presentation/providers/home_panel_data.dart';
-import 'package:submersion/features/dashboard/presentation/providers/home_outings_providers.dart';
 import 'package:submersion/features/dashboard/presentation/providers/home_panel_providers.dart';
-import 'package:submersion/features/dashboard/presentation/providers/media_ribbon_providers.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/hero_header.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/home_light_chip.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/home_lights.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/home_panel.dart';
 import 'package:submersion/features/dashboard/presentation/widgets/quick_actions_card.dart';
-import 'package:submersion/features/demo_mode/presentation/providers/demo_mode_providers.dart';
 import 'package:submersion/features/demo_mode/presentation/widgets/demo_exit_entries.dart';
-import 'package:submersion/features/dive_log/data/repositories/dive_repository_impl.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
-import 'package:submersion/features/dive_log/presentation/providers/dive_draft_providers.dart';
-import 'package:submersion/features/dive_log/presentation/providers/dive_providers.dart';
 import 'package:submersion/features/dive_sites/domain/entities/dive_site.dart';
 import 'package:submersion/features/divers/domain/entities/diver.dart';
-import 'package:submersion/features/divers/presentation/providers/diver_providers.dart';
-import 'package:submersion/features/insights/data/repositories/insights_repository.dart';
-import 'package:submersion/features/media/domain/entities/media_item.dart';
-import 'package:submersion/features/pre_dive/presentation/providers/pre_dive_providers.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:submersion/features/species_id/presentation/providers/species_download_prompt_providers.dart';
 import 'package:submersion/features/species_id/presentation/widgets/home_species_banner.dart';
 import 'package:submersion/l10n/arb/app_localizations.dart';
 
-import '../../../../helpers/mock_providers.dart';
-
-/// How often each counted provider was built, by name.
-final builds = <String, int>{};
-
-T _count<T>(String name, T value) {
-  builds.update(name, (n) => n + 1, ifAbsent: () => 1);
-  return value;
-}
-
-final _dives = [
-  Dive(
-    id: 'd1',
-    dateTime: DateTime.utc(2026, 11, 8, 10),
-    maxDepth: 18.4,
-    runtime: const Duration(minutes: 52),
-    site: const DiveSite(id: 's1', name: 'Salt Pier'),
-  ),
-];
-
-DiveStatistics _stats(int dives) => DiveStatistics(
-  totalDives: dives,
-  totalTimeSeconds: dives * 3000,
-  maxDepth: 30,
-  avgMaxDepth: 20,
-  totalSites: dives == 0 ? 0 : 1,
-);
-
-const _gauges = DashboardGauges(
-  hasGear: true,
-  insurance: null,
-  noFlyStatus: null,
-  daysSinceLastDive: 12,
-);
-
-Future<void> pumpHome(
-  WidgetTester tester, {
-  double width = 1280,
-  double height = 3000,
-  double textScale = 1,
-  int dives = 1,
-  AppSettings settings = const AppSettings(),
-  bool demo = false,
-  List<Dive> onThisDay = const [],
-  List<Override> extra = const [],
-  DashboardGauges gauges = _gauges,
-  bool gaugesFail = false,
-  Diver? diver,
-  HomeKeyNumbers? keyNumbers,
-}) async {
-  tester.view.physicalSize = Size(width, height);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  builds.clear();
-  final overrides = await getBaseOverrides(
-    settingsNotifier: MockSettingsNotifier(settings),
-  );
-  final router = GoRouter(
-    routes: [
-      GoRoute(path: '/', builder: (_, _) => const DashboardPage()),
-      GoRoute(
-        path: '/settings/appearance/home',
-        builder: (_, _) => const Scaffold(),
-      ),
-    ],
-  );
-  await tester.pumpWidget(
-    ProviderScope(
-      overrides: [
-        ...overrides,
-        demoModeActiveProvider.overrideWithValue(demo),
-        currentDiverProvider.overrideWith((ref) async => null),
-        diverCountProvider.overrideWith((ref) async => 1),
-        dashboardDiverProvider.overrideWith((ref) async => diver),
-        dashboardGaugesProvider.overrideWith(
-          (ref) async => gaugesFail
-              ? throw StateError('no gauges')
-              : _count('gauges', gauges),
-        ),
-        diveStatisticsProvider.overrideWith(
-          (ref) async => _count('stats', _stats(dives)),
-        ),
-        recentDivesProvider.overrideWith(
-          (ref) async => _count('recentDives', dives == 0 ? <Dive>[] : _dives),
-        ),
-        homeKeyNumbersProvider.overrideWith(
-          (ref) async => _count(
-            'keyNumbers',
-            keyNumbers ??
-                HomeKeyNumbers(
-                  careerDives: dives,
-                  careerTimeSeconds: dives * 3000,
-                ),
-          ),
-        ),
-        homeActivityDaysProvider.overrideWith(
-          (ref) async => _count('activity', <DateTime, int>{}),
-        ),
-        homeRecentOutingsProvider.overrideWith(
-          (ref) async => _count('outings', <HomeOuting>[]),
-        ),
-        homeMonthlyDivesProvider.overrideWith(
-          (ref) async => _count('months', [
-            for (var m = 1; m <= 12; m++) MonthCount(2026, m, m % 4),
-          ]),
-        ),
-        homeSacSeriesProvider.overrideWith((ref) async => _count('sac', [])),
-        homeAveragesProvider.overrideWith(
-          (ref) async => _count('averages', (
-            averages: const HomeAverages(
-              maxDepth: 20,
-              runtimeSeconds: 2800,
-              diveCount: 10,
-            ),
-            sac: null,
-          )),
-        ),
-        homeGasMixProvider.overrideWith(
-          (ref) async => _count('gasMix', [
-            DistributionSegment(label: 'Air', count: 1, percentage: 100),
-          ]),
-        ),
-        homeDiveTypesProvider.overrideWith(
-          (ref) async => _count('diveTypes', <DistributionSegment>[]),
-        ),
-        homeTopBuddiesProvider.overrideWith(
-          (ref) async => _count('buddies', <RankingItem>[]),
-        ),
-        homeRecentSpeciesProvider.overrideWith(
-          (ref) async => _count('species', const <SpeciesSighting>[]),
-        ),
-        homeGearServiceProvider.overrideWith(
-          (ref) async => _count('gear', <GearServiceBar>[]),
-        ),
-        homeComingDueProvider.overrideWith(
-          (ref) async => _count('comingDue', <ComingDueItem>[]),
-        ),
-        homeLatestProfileProvider.overrideWith(
-          (ref) async => _count('profile', null),
-        ),
-        recentMediaProvider.overrideWith(
-          (ref) async => _count('photos', <MediaItem>[]),
-        ),
-        recentSitesProvider.overrideWith(
-          (ref) async => _count('sites', <RecentSitePin>[]),
-        ),
-        onThisDayProvider.overrideWith(
-          (ref) async => _count('onThisDay', onThisDay),
-        ),
-        activeCoursesProgressProvider.overrideWith(
-          (ref) async => _count('courses', []),
-        ),
-        draftDivesProvider.overrideWith(
-          (ref) async => _count('drafts', <Dive>[]),
-        ),
-        homeTripChecklistProvider.overrideWith((ref) async => null),
-        preDiveActiveSessionProvider.overrideWith((ref) async => null),
-        preDiveSessionsProvider.overrideWith((ref) async => []),
-        preDiveTemplatesProvider.overrideWith((ref) async => []),
-        homeSpeciesCountProvider.overrideWith((ref) async => 0),
-        ...extra,
-      ].cast(),
-      child: MaterialApp.router(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        routerConfig: router,
-        builder: (context, child) => MediaQuery(
-          data: MediaQuery.of(
-            context,
-          ).copyWith(textScaler: TextScaler.linear(textScale)),
-          child: child!,
-        ),
-      ),
-    ),
-  );
-  for (var i = 0; i < 6; i++) {
-    await tester.pump(const Duration(milliseconds: 50));
-  }
-}
+import 'home_page_harness.dart';
 
 void main() {
+  testWidgets(
+    'bottom safe area clears content without shortening the viewport',
+    (tester) async {
+      await pumpHome(tester, width: 394, height: 678);
+      final scrollView = find.byType(CustomScrollView);
+      final scrollable = find
+          .descendant(of: scrollView, matching: find.byType(Scrollable))
+          .first;
+      final withoutInset = tester
+          .state<ScrollableState>(scrollable)
+          .position
+          .maxScrollExtent;
+
+      tester.view.padding = const FakeViewPadding(bottom: 34);
+      await tester.pump();
+
+      expect(tester.getRect(scrollView).bottom, 678);
+      expect(
+        tester.state<ScrollableState>(scrollable).position.maxScrollExtent,
+        closeTo(withoutInset + 34, 0.01),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   // The Key numbers row is sized from the numbers as they stand each frame,
   // the same value the panel draws from, so no tile count overflows it on a
   // phone, while loading or after.
@@ -242,7 +74,7 @@ void main() {
             careerTimeSeconds: 386 * 3600,
             daysSinceLastDive: 12,
             lastDiveId: 'd',
-            lastDiveSite: 'Salt Pier',
+            lastDiveTitle: 'Salt Pier',
           ),
         );
         expect(tester.takeException(), isNull);
@@ -587,6 +419,25 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('the first-dive panel ends under its buttons (issue #5818)', (
+    tester,
+  ) async {
+    await pumpHome(tester, dives: 0);
+    final card = tester.getRect(
+      find.descendant(
+        of: find.byType(FirstDivePanel),
+        matching: find.byType(Card),
+      ),
+    );
+    final button = tester.getRect(
+      find.descendant(
+        of: find.byType(FirstDivePanel),
+        matching: find.byType(OutlinedButton),
+      ),
+    );
+    expect(card.bottom - button.bottom, lessThanOrEqualTo(16));
+  });
+
   testWidgets('no dives and every panel hidden still offers a first dive', (
     tester,
   ) async {
@@ -702,6 +553,54 @@ void main() {
     final keys = tester.getRect(find.byType(KeyNumbersPanel));
     expect(slot.top, greaterThanOrEqualTo(demo.bottom));
     expect(slot.bottom, lessThanOrEqualTo(keys.top));
+  });
+
+  testWidgets('pull to refresh rereads the headline tiles\' graphics', (
+    tester,
+  ) async {
+    var runtimes = 0;
+    var depths = 0;
+    var days = 0;
+    await pumpHome(
+      tester,
+      height: 900,
+      extra: [
+        homeRecentRuntimesProvider.overrideWith((ref) async {
+          runtimes++;
+          return const <double>[];
+        }),
+        homeRecentDepthsProvider.overrideWith((ref) async {
+          depths++;
+          return const <double>[];
+        }),
+        homeRecentDaysProvider.overrideWith((ref) async {
+          days++;
+          return const <int>[];
+        }),
+      ],
+    );
+    // The harness fakes the numbers, so stand in for them as the reader.
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(KeyNumbersPanel)),
+    );
+    for (final source in [
+      homeRecentRuntimesProvider,
+      homeRecentDepthsProvider,
+      homeRecentDaysProvider,
+    ]) {
+      final reader = container.listen(source, (_, _) {});
+      addTearDown(reader.close);
+    }
+    await tester.pump();
+    expect((runtimes, depths, days), (1, 1, 1));
+    final indicator = tester.state<RefreshIndicatorState>(
+      find.byType(RefreshIndicator),
+    );
+    unawaited(indicator.show());
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect((runtimes, depths, days), (2, 2, 2));
   });
 
   testWidgets('pull to refresh refetches', (tester) async {

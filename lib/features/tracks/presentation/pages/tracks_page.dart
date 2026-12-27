@@ -3,8 +3,10 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:submersion/core/platform/device_capabilities.dart';
 import 'package:submersion/core/router/track_locations.dart';
 import 'package:submersion/core/services/logger_service.dart';
+import 'package:submersion/core/view_only/view_only_mode.dart';
 import 'package:submersion/features/gps_log/presentation/providers/gps_log_providers.dart';
 import 'package:submersion/features/gps_log/presentation/providers/gps_track_map_providers.dart';
 import 'package:submersion/features/nav_track/presentation/providers/nav_track_providers.dart';
@@ -166,12 +168,52 @@ class _TracksPageState extends ConsumerState<TracksPage> {
   Widget _title() =>
       FeatureAppBarTitle(featureId: 'tracks', title: context.l10n.nav_tracks);
 
-  Widget _importAction() => IconButton(
-    key: const ValueKey('tracks-import'),
-    icon: const Icon(Icons.file_open_outlined),
-    tooltip: context.l10n.gpsTrack_import_action,
-    onPressed: () => importTrackFile(context, ref),
-  );
+  /// Imports a track file and, where a dive computer download is offered
+  /// (it needs Bluetooth, so not in the browser), opens Transfer >
+  /// Navigation consoles, where routes download straight from a console.
+  /// One action rather than two, so the many divers without a console see
+  /// no Bluetooth button.
+  Widget _importAction() {
+    if (!offersLogbookChanges) return const SizedBox.shrink();
+    final l10n = context.l10n;
+    if (!ref.watch(deviceCapabilitiesProvider).diveComputerDownload) {
+      return IconButton(
+        key: const ValueKey('tracks-import'),
+        icon: const Icon(Icons.file_open_outlined),
+        tooltip: l10n.gpsTrack_import_action,
+        onPressed: () => importTrackFile(context, ref),
+      );
+    }
+    return PopupMenuButton<_ImportSource>(
+      key: const ValueKey('tracks-import'),
+      icon: const Icon(Icons.file_open_outlined),
+      tooltip: l10n.gpsTrack_import_action,
+      onSelected: (source) => switch (source) {
+        _ImportSource.file => importTrackFile(context, ref),
+        _ImportSource.navConsole => context.go(_navConsolesLocation),
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          key: const ValueKey('tracks-import-file'),
+          value: _ImportSource.file,
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.file_open_outlined),
+            title: Text(l10n.gpsTrack_import_fromFile),
+          ),
+        ),
+        PopupMenuItem(
+          key: const ValueKey('tracks-import-nav-console'),
+          value: _ImportSource.navConsole,
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.route),
+            title: Text(l10n.tracks_import_fromNavConsole),
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -191,7 +233,7 @@ class _TracksPageState extends ConsumerState<TracksPage> {
         selectedKey: selection.selectedId,
         onTap: _select,
         onMatch: _matching ? null : _matchNow,
-        onDelete: _delete,
+        onDelete: offersLogbookChanges ? _delete : null,
       ),
       mapPane: TracksMapPane(controller: _mapController),
       infoCard: TracksInfoCard(onOpen: _open),
@@ -216,8 +258,15 @@ class _TracksPageState extends ConsumerState<TracksPage> {
         selectedKey: null,
         onTap: _open,
         onMatch: _matching ? null : _matchNow,
-        onDelete: _delete,
+        onDelete: offersLogbookChanges ? _delete : null,
       ),
     );
   }
 }
+
+/// Where the Tracks import action brings a track in from.
+enum _ImportSource { file, navConsole }
+
+/// Transfer's Navigation consoles section, which lists every console the app
+/// downloads from.
+const _navConsolesLocation = '/transfer?selected=navConsoles';

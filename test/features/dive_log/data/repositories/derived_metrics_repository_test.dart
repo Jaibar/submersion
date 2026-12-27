@@ -153,7 +153,7 @@ void main() {
       expect(stored.unsupportedReason, UnsupportedReason.gaugeMode);
     });
 
-    test('is cleared when the rebuilt dive has no surface tail', () async {
+    test('follows the rebuilt dive when its surface tail is gone', () async {
       await insertDive('d1');
       await withMerged(tail).ensureCurrent('d1');
       final noTail = [
@@ -161,9 +161,11 @@ void main() {
           if (p.timestamp <= 30 * 60) p,
       ];
       await withMerged(noTail).ensureCurrent('d1', force: true);
+      // The whole recording is the window now (#5308): the rate reads the
+      // samples, not the computer's summary.
       final stored = await repo().getMetrics('d1');
-      expect(stored!.gasUseSeconds, isNull);
-      expect(stored.gasUseAvgDepthMeters, isNull);
+      expect(stored!.gasUseSeconds, 30 * 60);
+      expect(stored.gasUseAvgDepthMeters, isNotNull);
     });
 
     test('a repository bound to its own database must name its reader', () {
@@ -855,4 +857,72 @@ void main() {
       expect(tankIds, isEmpty);
     },
   );
+
+  group('in-water temperature (issue #5579)', () {
+    DerivedMetricsRepository withMerged(List<DiveProfilePoint> merged) =>
+        DerivedMetricsRepository(
+          runner: (input) async => DiveDerivedMetrics(
+            diveId: input.diveId,
+            engineVersion: DerivedMetricsService.version,
+            sourceUpdatedAt: input.sourceUpdatedAt,
+            computedAt: input.computedAtMs,
+            unsupportedReason: UnsupportedReason.gaugeMode,
+          ),
+          mergedProfile: (_) async => merged,
+        );
+
+    test('is read from the merged profile and stored', () async {
+      await insertDive('d1');
+      // 29 C at entry, then 40 minutes in a 35 C layer.
+      final merged = [
+        const DiveProfilePoint(timestamp: 0, depth: 0, temperature: 29),
+        const DiveProfilePoint(timestamp: 60, depth: 20, temperature: 35),
+        const DiveProfilePoint(timestamp: 2460, depth: 20),
+        const DiveProfilePoint(timestamp: 2520, depth: 0),
+      ];
+
+      final metrics = await withMerged(merged).ensureCurrent('d1');
+
+      expect(metrics!.inWaterTemperature, 35);
+      final stored = await repo().getMetrics('d1');
+      expect(stored!.inWaterTemperature, 35);
+      final row = await db.select(db.diveDerivedMetricsRows).getSingle();
+      expect(row.inWaterTempC, 35);
+    });
+
+    test('the profile minimum is stored beside it (issue #5663)', () async {
+      await insertDive('d1');
+      final merged = [
+        const DiveProfilePoint(timestamp: 0, depth: 0, temperature: 29),
+        const DiveProfilePoint(timestamp: 60, depth: 20, temperature: 35),
+        const DiveProfilePoint(timestamp: 2460, depth: 20),
+        const DiveProfilePoint(timestamp: 2520, depth: 0),
+      ];
+
+      final metrics = await withMerged(merged).ensureCurrent('d1');
+
+      // The coldest reading, surface included, as the dive page's Min Temp
+      // reads it.
+      expect(metrics!.profileMinTemperature, 29);
+      final stored = await repo().getMetrics('d1');
+      expect(stored!.profileMinTemperature, 29);
+      final row = await db.select(db.diveDerivedMetricsRows).getSingle();
+      expect(row.profileMinTempC, 29);
+    });
+
+    test('is null for a profile with no temperature', () async {
+      await insertDive('d1');
+      final merged = [
+        const DiveProfilePoint(timestamp: 0, depth: 0),
+        const DiveProfilePoint(timestamp: 600, depth: 12),
+        const DiveProfilePoint(timestamp: 1200, depth: 0),
+      ];
+
+      await withMerged(merged).ensureCurrent('d1');
+
+      final row = await db.select(db.diveDerivedMetricsRows).getSingle();
+      expect(row.inWaterTempC, isNull);
+      expect(row.profileMinTempC, isNull);
+    });
+  });
 }

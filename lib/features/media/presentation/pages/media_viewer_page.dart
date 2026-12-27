@@ -9,10 +9,11 @@ import 'package:video_player/video_player.dart';
 
 import 'package:submersion/core/constants/feature_flags.dart';
 import 'package:submersion/core/models/log_entry.dart';
+import 'package:submersion/core/platform/immersive_system_ui.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/router/section_navigation.dart';
-import 'package:submersion/core/services/lightroom/lightroom_api_client.dart';
 import 'package:submersion/core/services/logger_service.dart';
+import 'package:submersion/core/theme/spacing.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
 import 'package:submersion/core/utils/unit_formatter_settings.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
@@ -41,6 +42,7 @@ import 'package:submersion/features/media/presentation/helpers/video_diver_moves
 import 'package:submersion/features/media/presentation/helpers/media_share_helper.dart';
 import 'package:submersion/features/media/presentation/helpers/set_time_seed.dart';
 import 'package:submersion/features/media/presentation/helpers/viewer_audio.dart';
+import 'package:submersion/features/media/presentation/providers/immich_providers.dart';
 import 'package:submersion/features/media/presentation/providers/lightroom_providers.dart';
 import 'package:submersion/core/platform/device_capabilities.dart';
 import 'package:submersion/features/media/presentation/export/overlay_export_prepare.dart';
@@ -50,6 +52,7 @@ import 'package:submersion/features/media/presentation/providers/media_providers
 import 'package:submersion/features/media/presentation/providers/perdix_resolver_provider.dart';
 import 'package:submersion/features/media/presentation/providers/network_video_providers.dart';
 import 'package:submersion/features/media/presentation/providers/resolved_asset_providers.dart';
+import 'package:submersion/features/media/presentation/widgets/connector_original_layer.dart';
 import 'package:submersion/features/media/presentation/widgets/media_fullscreen_controls.dart';
 import 'package:submersion/features/media/presentation/widgets/media_item_view.dart';
 import 'package:submersion/features/media/presentation/widgets/motion_photo_layer.dart';
@@ -69,6 +72,7 @@ import 'package:submersion/features/media/presentation/widgets/people_tags/peopl
 import 'package:submersion/features/media/presentation/widgets/people_tags/people_tag_viewer_mixin.dart';
 import 'package:submersion/features/media/presentation/widgets/people_tags/video_people_layer.dart';
 import 'package:submersion/features/media/presentation/widgets/media_viewer_caption.dart';
+import 'package:submersion/features/media/presentation/widgets/media_viewer_photo.dart';
 import 'package:submersion/features/media/presentation/widgets/media_species_list_sheet.dart';
 import 'package:submersion/features/media/presentation/widgets/media_viewer_toolbar.dart';
 import 'package:submersion/features/media/presentation/widgets/media_viewer_unlink_strip.dart';
@@ -81,10 +85,17 @@ import 'package:submersion/features/media/presentation/widgets/color_adjust/colo
 import 'package:submersion/features/media/presentation/widgets/color_adjust/pick_white_hint.dart';
 import 'package:submersion/features/media/presentation/widgets/color_adjust/color_correction_label.dart';
 import 'package:submersion/features/media/presentation/widgets/set_media_time_dialog.dart';
+import 'package:submersion/features/media/presentation/widgets/original_download_view.dart';
 import 'package:submersion/features/media/presentation/widgets/video_playback_opener.dart';
+import 'package:submersion/features/media/presentation/widgets/video_quality_button.dart';
 import 'package:submersion/features/media/presentation/providers/video_playback_providers.dart';
+import 'package:submersion/features/media/presentation/providers/video_version_providers.dart';
+import 'package:submersion/features/media/domain/value_objects/media_source_data.dart';
+import 'package:submersion/features/media/domain/value_objects/video_version.dart';
+import 'package:submersion/features/media/presentation/providers/video_color_track_provider.dart';
 import 'package:submersion/features/media/data/streaming/video_playback_plan.dart';
 import 'package:submersion/features/media_store/presentation/widgets/media_reupload_menu.dart';
+import 'package:submersion/features/pop_out/presentation/widgets/pop_out_media_reporter.dart';
 import 'package:submersion/features/settings/presentation/providers/settings_providers.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/shared/widgets/record_editing/edit_session.dart';
@@ -93,17 +104,22 @@ import 'package:submersion/features/species_id/presentation/widgets/identificati
 import 'package:submersion/features/species_id/presentation/providers/video_sighting_providers.dart';
 import 'package:submersion/features/species_id/presentation/widgets/identification_trigger.dart';
 import 'package:submersion/features/species_id/presentation/widgets/labels_menu.dart';
+import 'package:submersion/features/species_id/presentation/widgets/photo_diver_layer.dart';
 import 'package:submersion/features/species_id/presentation/widgets/photo_identification_layer.dart';
 import 'package:submersion/features/species_id/presentation/widgets/video_identification_layer.dart';
+import 'package:submersion/features/species_id/presentation/providers/diver_providers.dart';
+import 'package:submersion/features/species_id/presentation/widgets/video_diver_layer.dart';
 import 'package:submersion/features/species_id/presentation/widgets/video_playhead_reporter.dart';
 
 part 'media_viewer_actions.dart';
 part 'media_viewer_bottom_metadata.dart';
 part 'media_viewer_chrome.dart';
 part 'media_viewer_gallery.dart';
+part 'media_viewer_hydrate.dart';
 part 'media_viewer_keyboard.dart';
 part 'media_viewer_paging.dart';
 part 'media_viewer_perdix.dart';
+part 'media_viewer_pop_out.dart';
 part 'media_viewer_scratch.dart';
 part 'media_viewer_sightings.dart';
 part 'media_viewer_unlink.dart';
@@ -148,6 +164,10 @@ class MediaViewerPage extends ConsumerStatefulWidget {
 
   /// What Unlink unlinks the item from (issue #5126); null offers none.
   final ViewerUnlinkScope? unlinkScope;
+
+  /// The record the viewer was opened from, which its Unlink removes the
+  /// photo from (issue #5272); null: the photo's first link of the scope.
+  final String? unlinkOwnerId;
   const MediaViewerPage({
     super.key,
     required this.mediaList,
@@ -158,6 +178,7 @@ class MediaViewerPage extends ConsumerStatefulWidget {
     this.focusSpeciesId,
     this.scratch,
     this.unlinkScope,
+    this.unlinkOwnerId,
   });
 
   @override
@@ -184,6 +205,9 @@ class _MediaViewerPageState extends ConsumerState<MediaViewerPage>
 
   @override
   ViewerUnlinkScope? get unlinkScope => widget.unlinkScope;
+
+  @override
+  String? get unlinkOwnerId => widget.unlinkOwnerId;
   @override
   void onPhotoUnlinked(String mediaId) => _closeWhenEmptied();
 
@@ -279,33 +303,6 @@ class _MediaViewerPageState extends ConsumerState<MediaViewerPage>
   /// Whether [MediaViewerPage.initialVideoPosition] has been applied.
   bool _startApplied = false;
 
-  /// Resolves the live record for the item on screen when the caller passed a
-  /// lean one.
-  ///
-  /// Two things make the passed item untrustworthy for dive context. The
-  /// Media section's library query hydrates rows without the enrichment join
-  /// on purpose (grids never render photo-time depth), so its items always
-  /// carry `enrichment == null`. And [MediaViewerPage.mediaList] is an
-  /// immutable snapshot taken when the route was pushed, so a re-link since
-  /// then leaves it reporting the *old* dive link, or none at all.
-  ///
-  /// Reading the one item actually on screen straight from the database
-  /// settles both: the library keeps its lean grid, and the viewer keeps
-  /// showing the truth. [mediaByIdProvider] self-invalidates on media and
-  /// enrichment changes, so a re-link or a backfill that happens while the
-  /// viewer is open lands too.
-  ///
-  /// Deliberately unconditional. Skipping the read for a snapshot that
-  /// already carries an enrichment would save one keyed lookup on the
-  /// dive-detail path, but a snapshot holding an enrichment is no more
-  /// current than one holding none: both were captured when the route was
-  /// pushed. Trusting it is what produced this class of bug twice already,
-  /// so the rule is that the on-screen item always comes from the database.
-  /// The passed item stands in only while the read is in flight.
-  MediaItem _hydrate(MediaItem item) => widget.scratch != null
-      ? item
-      : ref.watch(mediaByIdProvider(item.id)).value ?? item;
-
   @override
   void initState() {
     super.initState();
@@ -317,25 +314,19 @@ class _MediaViewerPageState extends ConsumerState<MediaViewerPage>
     _pageController = PageController(initialPage: _currentIndex);
 
     // Set immersive mode for full-screen experience
-    SystemChrome.setEnabledSystemUIMode(
-      SystemUiMode.immersiveSticky,
-      overlays: [],
-    );
+    enterImmersiveSystemUi(this);
   }
 
   @override
   void dispose() {
+    // First, so a failing step below cannot leave the bars held hidden.
+    leaveImmersiveSystemUi(this);
     for (final sitting in _scratchSittings.values) {
       sitting.dispose();
     }
     disposePhotoEditing();
     _pageController.dispose();
     _audio.dispose();
-    // Restore system UI
-    SystemChrome.setEnabledSystemUIMode(
-      SystemUiMode.edgeToEdge,
-      overlays: SystemUiOverlay.values,
-    );
     super.dispose();
   }
 
@@ -801,7 +792,14 @@ class _MediaViewerPageState extends ConsumerState<MediaViewerPage>
                         !currentItem.isVideo ||
                         _videoControllers[currentItem.id] != null,
                     onPickWhite: () => _startPickingWhite(currentItem),
-                    child: hoverViewer,
+                    child: _reportToPopOut(
+                      currentItem,
+                      momentSeconds: positioned
+                          ? enrichment.elapsedSeconds
+                          : null,
+                      profileLength: profileLength,
+                      child: hoverViewer,
+                    ),
                   ),
                 );
               },

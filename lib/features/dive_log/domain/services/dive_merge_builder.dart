@@ -384,6 +384,11 @@ class DiveMergeBuilder {
         sorted.where((d) => d.visibilityMeters != null).firstOrNull ??
         sorted.where((d) => d.visibilityRange != null).firstOrNull ??
         sorted.where((d) => d.visibility != null).firstOrNull;
+    // Swell likewise (issue #5197): a height, else a range, from one source.
+    final swellSource =
+        sorted.where((d) => d.swellHeight != null).firstOrNull ??
+        sorted.where((d) => d.swellRange != null).firstOrNull;
+    final costSource = sorted.where((d) => d.cost != null).firstOrNull;
     final mergedDive = Dive(
       id: mergedId,
       diverId: first.diverId,
@@ -436,10 +441,13 @@ class DiveMergeBuilder {
       airTemp: _firstNonNull(sorted, (d) => d.airTemp),
       currentDirection: _firstNonNull(sorted, (d) => d.currentDirection),
       currentStrength: _firstNonNull(sorted, (d) => d.currentStrength),
-      swellHeight: _firstNonNull(sorted, (d) => d.swellHeight),
+      swellHeight: swellSource?.swellHeight,
+      swellMinMeters: swellSource?.swellMinMeters,
+      swellMaxMeters: swellSource?.swellMaxMeters,
       entryMethod: _firstNonNull(sorted, (d) => d.entryMethod),
       exitMethod: _firstNonNull(sorted, (d) => d.exitMethod),
       waterType: _firstNonNull(sorted, (d) => d.waterType),
+      exposureProtection: _firstNonNull(sorted, (d) => d.exposureProtection),
       altitude: _firstNonNull(sorted, (d) => d.altitude),
       surfacePressure: _firstNonNull(sorted, (d) => d.surfacePressure),
       gradientFactorLow: _firstNonNull(sorted, (d) => d.gradientFactorLow),
@@ -482,11 +490,19 @@ class DiveMergeBuilder {
       windDirection: _firstNonNull(sorted, (d) => d.windDirection),
       cloudCover: _firstNonNull(sorted, (d) => d.cloudCover),
       precipitation: _firstNonNull(sorted, (d) => d.precipitation),
+      // Every condition any of the merged dives recorded (issue #5578).
+      weatherConditions: {for (final d in sorted) ...d.weatherConditions},
       humidity: _firstNonNull(sorted, (d) => d.humidity),
       weatherDescription: _firstNonNull(sorted, (d) => d.weatherDescription),
       diveOperator: _firstNonNull(sorted, (d) => d.diveOperator),
       boatName: _firstNonNull(sorted, (d) => d.boatName),
       boatCaptain: _firstNonNull(sorted, (d) => d.boatCaptain),
+      // A cost and its currency are one value (issue #5286): both come from
+      // the first dive with a cost, never one from each of two dives.
+      cost: costSource?.cost,
+      costCurrency: costSource == null
+          ? _firstNonNull(sorted, (d) => d.costCurrency)
+          : costSource.costCurrency,
       surfaceConditions: _firstNonNull(sorted, (d) => d.surfaceConditions),
       weatherSource: _firstNonNull(sorted, (d) => d.weatherSource),
       weatherFetchedAt: _firstNonNull(sorted, (d) => d.weatherFetchedAt),

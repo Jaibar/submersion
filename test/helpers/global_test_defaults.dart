@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:submersion/core/constants/feature_flags.dart';
 import 'package:submersion/core/services/export/shared/file_export_utils.dart';
+import 'package:submersion/core/view_only/view_only_mode.dart';
 import 'package:submersion/features/data_quality/data/services/quality_scan_service.dart';
 import 'package:submersion/features/demo_mode/data/demo_mode_gate.dart';
 import 'package:submersion/features/dive_log/data/services/derived_metrics_scheduler.dart';
 import 'package:submersion/features/equipment/data/services/sensor_summary_scheduler.dart';
+import 'package:submersion/features/species_id/data/engines/onnx/ffmpeg_presence.dart';
 import 'package:submersion/features/species_id/data/engines/onnx/onnx_vision_engine.dart';
 
 import 'blocked_network.dart';
@@ -39,6 +41,8 @@ import 'blocked_network.dart';
 ///
 /// Demo mode is off, so no engine method refuses to run (issue #3708).
 ///
+/// View only is off, so the database accepts writes (issue #4165).
+///
 /// Marine life identification follows the platform again, with no test's
 /// override left over.
 ///
@@ -51,6 +55,9 @@ import 'blocked_network.dart';
 /// Network access is limited to this machine (test/helpers/blocked_network.dart):
 /// a request or socket to any other host fails with the URL or host, the same
 /// way in a file run alone and in a bundle.
+///
+/// `Directory.systemTemp` is a directory of this test process alone
+/// (test/helpers/private_system_temp.dart).
 void applyGlobalTestDefaults() {
   QualityScanScheduler.enabled = false;
   SensorSummaryScheduler.enabled = false;
@@ -58,8 +65,12 @@ void applyGlobalTestDefaults() {
   debugCanShareFiles = true;
   GoogleFonts.config.allowRuntimeFetching = false;
   DemoModeGate.instance.debugActive = false;
+  ViewOnlyMode.instance.debugActive = false;
   HttpOverrides.global = blockedNetworkHttpOverrides;
   IOOverrides.global = blockedNetworkIOOverrides;
   resetMarineLifeIdEnabled();
+  resetDiverDetectionEnabled();
+  resetLinuxFfmpegFound();
+  debugLinuxFfmpegProbeOverride = () async => false;
   OnnxVisionEngine.debugLibraryLoadsOverride = false;
 }

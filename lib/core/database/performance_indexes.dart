@@ -6,7 +6,7 @@
 /// lookup degraded to a full table scan (issue: large-DB performance,
 /// docs/design/specs/2026-07-10-large-db-performance-design.md).
 ///
-/// This list is asserted idempotently on every open from
+/// This list is asserted idempotently on a full pass from
 /// AppDatabase.beforeOpen. Keep it in sync: any migration that adds a
 /// performance index must also add it here (the fresh-DB test in
 /// test/core/database/performance_indexes_test.dart fails if the DDL
@@ -40,10 +40,10 @@ const List<PerformanceIndex> kPerformanceIndexes = [
         'CREATE INDEX IF NOT EXISTS idx_dives_diver_exittime '
         'ON dives(diver_id, exit_time DESC)',
   ),
-  // The previous-dive seeks of diveSurfaceIntervalSecondsSql (#2984): a
-  // range on entry_time, and entry_time IS NULL plus a range on
-  // dive_date_time. Not diver-leading, because the detail page's previous
-  // dive is not diver-scoped.
+  // Range seeks on entry_time across every diver, such as
+  // earlierDivesRevisionSql. The previous-dive seeks of
+  // diveSurfaceIntervalSecondsSql (#2984) are the same diver's, so they use
+  // idx_dives_diver_entrytime and idx_dives_diver_datetime.
   (
     name: 'idx_dives_entry_date',
     ddl:
@@ -595,6 +595,14 @@ const List<PerformanceIndex> kPerformanceIndexes = [
     ddl:
         'CREATE INDEX IF NOT EXISTS idx_connection_maps_diver '
         'ON connection_maps(diver_id, sort_order)',
+  ),
+  // Named dive profile chart presets, a diver's list in order (v620, issue
+  // #5504).
+  (
+    name: 'idx_chart_presets_diver',
+    ddl:
+        'CREATE INDEX IF NOT EXISTS idx_chart_presets_diver '
+        'ON chart_presets(diver_id, sort_order)',
   ),
   (
     name: 'idx_sightings_dive_id',

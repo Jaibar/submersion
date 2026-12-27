@@ -1098,20 +1098,6 @@ void main() {
     });
   });
 
-  group('tripSitesWithLocationsProvider', () {
-    test('returns empty list when trip has no dives', () async {
-      final t = await tripRepo.createTrip(_makeTrip(name: 'EmptyTrip'));
-
-      final container = makeContainer();
-      addTearDown(container.dispose);
-
-      final sites = await container.read(
-        tripSitesWithLocationsProvider(t.id).future,
-      );
-      expect(sites, isEmpty);
-    });
-  });
-
   group('assignDivesToTrip', () {
     test('batch-assigns to new trip and refreshes', () async {
       final container = makeContainer();
@@ -1198,5 +1184,43 @@ void main() {
         }
       },
     );
+  });
+
+  // Issue #5287: a date sort puts trips with no dates first in either
+  // direction, by name, since the table has no section for them.
+  group('date sort with undated trips', () {
+    for (final direction in SortDirection.values) {
+      test(
+        'undated first, by name, sorting by start ${direction.name}',
+        () async {
+          await tripRepo.createTrip(
+            _makeTrip(name: 'Dated', start: DateTime(2024, 1, 1)),
+          );
+          final made = DateTime(2026);
+          for (final name in ['Zanzibar', 'Alor']) {
+            await tripRepo.createTrip(
+              Trip(id: '', name: name, createdAt: made, updatedAt: made),
+            );
+          }
+          final container = makeContainer();
+          addTearDown(container.dispose);
+          while (container.read(tripListNotifierProvider).isLoading) {
+            await Future<void>.delayed(Duration.zero);
+          }
+          await container
+              .read(settingsProvider.notifier)
+              .setTripSort(
+                SortState(field: TripSortField.startDate, direction: direction),
+              );
+
+          final sorted = container.read(sortedFilteredTripsProvider).value!;
+          expect(sorted.map((s) => s.trip.name).toList(), [
+            'Alor',
+            'Zanzibar',
+            'Dated',
+          ]);
+        },
+      );
+    }
   });
 }

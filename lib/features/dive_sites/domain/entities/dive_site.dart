@@ -83,11 +83,21 @@ class DiveSite extends Equatable {
 
   /// The ways out of the water at this site. Empty means "same as entry".
   final List<EntryMethod> exitMethods;
+
+  /// The dive types this site adds to a dive it is assigned to (issue
+  /// #2026). Null follows the site's types and the diver's mapping; a list,
+  /// even empty, replaces them.
+  final List<String>? diveTypeIds;
   final bool isShared;
 
   /// The shared site library this site belongs to (issue #2567); null for a
   /// personal site.
   final String? sharedLibraryId;
+
+  /// The photo chosen to stand for this site (issue #2023), or null. A soft
+  /// reference: `CoverPhotoRepository` decides whether it still qualifies.
+  /// Written only by the cover writer, never by a general save.
+  final String? coverMediaId;
 
   /// The id of the built-in catalogue record this site was adopted from;
   /// null for a site the diver made by hand. It records where the site came
@@ -131,8 +141,10 @@ class DiveSite extends Equatable {
     this.altitude,
     this.entryMethods = const [],
     this.exitMethods = const [],
+    this.diveTypeIds,
     this.isShared = false,
     this.sharedLibraryId,
+    this.coverMediaId,
     this.catalogueId,
     this.catalogueAnswers = SiteCatalogueAnswers.empty,
   });
@@ -168,18 +180,37 @@ class DiveSite extends Equatable {
 
   /// The town a site belongs to: its [city], falling back to its [island],
   /// trimmed; empty when neither is set.
-  String get locality {
-    final cityTrimmed = city?.trim() ?? '';
-    return cityTrimmed.isNotEmpty ? cityTrimmed : (island?.trim() ?? '');
-  }
+  String get locality => localityOf(city: city, island: island);
 
   /// Compact one-line location formatted as `locality · region, country`.
   /// Locality prefers [city], falling back to [island]. [bodyOfWater] is
   /// intentionally excluded to keep list tiles and map popups tight.
-  String get locationString {
+  String get locationString => formatLocation(
+    city: city,
+    island: island,
+    region: region,
+    country: country,
+  );
+
+  /// [locality] for loose site parts, so a row that carries only these
+  /// columns (the dive list's summary, issue #5277) names the same town.
+  static String localityOf({String? city, String? island}) {
+    final cityTrimmed = city?.trim() ?? '';
+    return cityTrimmed.isNotEmpty ? cityTrimmed : (island?.trim() ?? '');
+  }
+
+  /// [locationString] for loose site parts, so the dive list's summary row
+  /// reads exactly like the full site (issue #5277).
+  static String formatLocation({
+    String? city,
+    String? island,
+    String? region,
+    String? country,
+  }) {
     // Trim before testing meaningfulness and before rendering so whitespace-
     // only values (e.g. from imported/synced data) are ignored and the output
-    // is normalized — consistent with the save/merge paths' trim().isNotEmpty.
+    // is normalized, consistent with the save/merge paths' trim().isNotEmpty.
+    final locality = localityOf(city: city, island: island);
     final regionTrimmed = region?.trim() ?? '';
     final countryTrimmed = country?.trim() ?? '';
     final base = <String>[];
@@ -237,9 +268,13 @@ class DiveSite extends Equatable {
     double? altitude,
     List<EntryMethod>? entryMethods,
     List<EntryMethod>? exitMethods,
+    List<String>? diveTypeIds,
+    bool clearDiveTypeIds = false,
     bool? isShared,
     String? sharedLibraryId,
     bool clearSharedLibraryId = false,
+    String? coverMediaId,
+    bool clearCoverMediaId = false,
     String? catalogueId,
     bool clearCatalogueId = false,
     SiteCatalogueAnswers? catalogueAnswers,
@@ -303,11 +338,15 @@ class DiveSite extends Equatable {
           : openingHours ?? this.openingHours,
       altitude: clearAltitude ? null : altitude ?? this.altitude,
       entryMethods: entryMethods ?? this.entryMethods,
+      diveTypeIds: clearDiveTypeIds ? null : diveTypeIds ?? this.diveTypeIds,
       exitMethods: exitMethods ?? this.exitMethods,
       isShared: isShared ?? this.isShared,
       sharedLibraryId: clearSharedLibraryId
           ? null
           : (sharedLibraryId ?? this.sharedLibraryId),
+      coverMediaId: clearCoverMediaId
+          ? null
+          : (coverMediaId ?? this.coverMediaId),
       catalogueId: clearCatalogueId ? null : (catalogueId ?? this.catalogueId),
       catalogueAnswers: catalogueAnswers ?? this.catalogueAnswers,
     );
@@ -345,8 +384,10 @@ class DiveSite extends Equatable {
     altitude,
     entryMethods,
     exitMethods,
+    diveTypeIds,
     isShared,
     sharedLibraryId,
+    coverMediaId,
     catalogueId,
     catalogueAnswers,
   ];

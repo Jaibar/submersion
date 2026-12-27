@@ -68,6 +68,7 @@ Map<String, Object?> serviceRecordDocument(ServiceRecord r) => {
   'category': r.serviceCategory.name,
   'service_kind_id': r.serviceKindId,
   'service_date': calendarDate(r.serviceDate),
+  'service_time_minutes': r.serviceTimeMinutes,
   'next_service_due_date': calendarDate(r.nextServiceDue),
   'provider': r.provider,
   'cost': r.cost,
@@ -220,6 +221,7 @@ Map<String, Object?> transmitterDocument(Transmitter x) => {
   'equipment_id': x.equipmentId,
   'transmitter_equipment_id': x.transmitterEquipmentId,
   'is_configured': x.isConfigured,
+  'on_rental_cylinders': x.onRentalCylinders,
 };
 
 Map<String, Object?> cylinderConfigDocument(CylinderConfig c) => {
@@ -244,4 +246,5 @@ Map<String, Object?> cylinderConfigItemDocument(CylinderConfigItem i) => {
   'he_fraction': i.hePercent / 100,
   'default_start_pressure_bar': i.defaultStartPressureBar,
   'deco_switch_depth_m': i.decoSwitchDepth,
+  'transmitter_equipment_id': i.transmitterEquipmentId,
 };

@@ -18,6 +18,7 @@ import 'package:submersion/features/dive_sites/domain/entities/dive_site.dart';
 import 'package:submersion/features/trips/domain/entities/trip.dart';
 import 'package:submersion/features/media/domain/entities/media_item.dart';
 import 'package:submersion/features/media/domain/entities/media_source_type.dart';
+import 'package:submersion/features/media/domain/value_objects/media_owners.dart';
 
 void main() {
   final taken = DateTime.utc(2024, 5, 1, 10);
@@ -132,6 +133,14 @@ void main() {
       }
     });
 
+    test('a tank names the fill card it was filled from', () {
+      final doc = diveTankDocument(
+        const DiveTank(id: 't', fillCardId: 'card', fillCardFills: 2),
+      );
+      expect(doc['fill_card_id'], 'card');
+      expect(doc['fill_card_fills'], 2);
+    });
+
     test('tanks are metric with gas fractions', () {
       final tanks = [for (final t in dive().tanks) diveTankDocument(t)];
       expect(tanks, hasLength(2));
@@ -146,6 +155,33 @@ void main() {
         diveTankDocument(dive().tanks.first, diveId: 'd1')['dive_id'],
         'd1',
       );
+    });
+
+    test('the media document carries tripId (issue #1746)', () {
+      expect(
+        mediaDocument(signature().copyWith(tripId: 't1'))['trip_id'],
+        't1',
+      );
+    });
+
+    // Issue #5272: a photo can be on several records; dive_id stays its
+    // first dive.
+    test('the media document lists every record the photo is on', () {
+      final m = mediaDocument(
+        signature().copyWith(
+          owners: const MediaOwners([
+            MediaOwnerRef(MediaOwnerKind.dive, 'd1'),
+            MediaOwnerRef(MediaOwnerKind.site, 's1'),
+            MediaOwnerRef(MediaOwnerKind.dive, 'd2'),
+          ]),
+        ),
+      );
+      expect(m['owners'], [
+        {'kind': 'dive', 'id': 'd1'},
+        {'kind': 'site', 'id': 's1'},
+        {'kind': 'dive', 'id': 'd2'},
+      ]);
+      expect(m['dive_id'], 'd1');
     });
 
     test('media documents never carry imageData', () {

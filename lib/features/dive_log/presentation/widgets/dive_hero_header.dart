@@ -11,11 +11,16 @@ import 'package:submersion/features/dive_log/presentation/widgets/dive_mode_badg
 import 'package:submersion/features/dive_log/presentation/widgets/dive_type_badge_row.dart';
 import 'package:submersion/features/dive_log/presentation/widgets/header_map_backdrop.dart';
 import 'package:submersion/features/dive_types/domain/entities/dive_type_entity.dart';
+import 'package:submersion/features/dive_log/presentation/formatters/dive_type_label_resolver.dart';
 import 'package:submersion/features/dive_types/presentation/providers/dive_type_providers.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/shared/utils/ink_centered_text_style.dart';
 import 'package:submersion/shared/widgets/country_flag.dart';
 import 'package:submersion/features/shared_library/presentation/widgets/library_site_badge.dart';
+import 'package:submersion/features/dive_log/presentation/widgets/dive_detail/editing/dive_header_fields.dart';
+import 'package:submersion/features/media/domain/cover_owner.dart';
+import 'package:submersion/features/media/presentation/widgets/cover_band.dart';
+import 'package:submersion/features/media/presentation/widgets/cover_editor.dart';
 
 /// A dive's hero header: map backdrop, number badge, name and site, entry and
 /// exit times, rating/mode/type badges, and the depth, runtime, bottom-time
@@ -32,8 +37,13 @@ class DiveHeroHeader extends ConsumerWidget {
   /// Max depth to show in place of the dive's own (a viewed source's).
   final double? maxDepth;
 
-  /// Water temperature to show in place of the dive's own.
+  /// Water temperature to show in place of the dive's own. Like the dive's
+  /// own, it is the minimum the computer logged, and is labelled so.
   final double? waterTemp;
+
+  /// The profile's coldest temperature, shown as the minimum when the dive
+  /// stores none (issue #5273).
+  final double? profileMinimumTemp;
 
   /// Runtime text in place of [formatRuntime] of the dive.
   final String? runtimeText;
@@ -67,6 +77,7 @@ class DiveHeroHeader extends ConsumerWidget {
     required this.units,
     this.maxDepth,
     this.waterTemp,
+    this.profileMinimumTemp,
     this.runtimeText,
     this.bottomTimeText,
     this.belowTitle,
@@ -108,9 +119,12 @@ class DiveHeroHeader extends ConsumerWidget {
     // A type absent from diveTypesById (not yet loaded, or deleted out from
     // under a still-referencing dive) stays shown -- unknown is not the same
     // as explicitly hidden.
-    final visibleHeaderTypeIds = dive.diveTypeIds
-        .where((id) => diveTypesById[id]?.showInDetailHeader ?? true)
-        .toList();
+    // In the diver's own order of dive types (issue #5418), display only.
+    final visibleHeaderTypeIds = watchDiveTypeIdOrder(ref)(
+      dive.diveTypeIds.where(
+        (id) => diveTypesById[id]?.showInDetailHeader ?? true,
+      ),
+    );
 
     final content = Padding(
       padding: const EdgeInsets.all(16),
@@ -294,7 +308,9 @@ class DiveHeroHeader extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            // Top-aligned: a label that wraps in another language makes its
+            // column a line longer than the others.
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _statItem(
                 context,
@@ -317,8 +333,10 @@ class DiveHeroHeader extends ConsumerWidget {
               _statItem(
                 context,
                 Icons.thermostat,
-                units.formatTemperature(waterTemp ?? dive.waterTemp),
-                context.l10n.diveLog_detail_stat_waterTemp,
+                units.formatTemperature(
+                  waterTemp ?? dive.waterTemp ?? profileMinimumTemp,
+                ),
+                context.l10n.diveLog_detail_stat_minTemp,
               ),
             ],
           ),
@@ -326,8 +344,32 @@ class DiveHeroHeader extends ConsumerWidget {
       ),
     );
 
+    // The photo the diver chose to stand for the dive (issue #2023), a band
+    // across the top of the card above the stats; the map stays behind them.
+    final cover = watchShownCover<Dive>(
+      ref,
+      context,
+      owner: CoverOwner.dive,
+      ownerId: dive.id,
+      storedId: dive.coverMediaId,
+      field: diveCoverField,
+    );
+    Widget withCover(Widget body) => cover == null
+        ? body
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CoverBand(
+                item: cover,
+                onTap: () => openCoverPhoto(context, cover),
+              ),
+              body,
+            ],
+          );
+
     if (!hasLocation) {
-      return Card(clipBehavior: Clip.antiAlias, child: content);
+      return Card(clipBehavior: Clip.antiAlias, child: withCover(content));
     }
 
     final LatLng mapCenter = entryLoc != null
@@ -361,38 +403,49 @@ class DiveHeroHeader extends ConsumerWidget {
     final onTap = onSiteTap;
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: onTap == null
-          ? mapped
-          : Semantics(
-              button: true,
-              label:
-                  '${context.l10n.diveLog_detail_viewSite} '
-                  '${dive.site?.name ?? ''}',
-              child: InkWell(onTap: onTap, child: mapped),
-            ),
+      child: withCover(
+        onTap == null
+            ? mapped
+            : Semantics(
+                button: true,
+                label:
+                    '${context.l10n.diveLog_detail_viewSite} '
+                    '${dive.site?.name ?? ''}',
+                child: InkWell(onTap: onTap, child: mapped),
+              ),
+      ),
     );
   }
 
+  /// One stat column: icon, value, label. Each column takes an equal share
+  /// of the row and wraps its text, so a long label in another language or
+  /// unit stays inside its share at a phone's width rather than overflowing
+  /// the card.
   Widget _statItem(
     BuildContext context,
     IconData icon,
     String value,
     String label,
   ) {
-    return Column(
-      children: [
-        ExcludeSemantics(
-          child: Icon(icon, color: Theme.of(context).colorScheme.primary),
-        ),
-        const SizedBox(height: 4),
-        Text(value, style: Theme.of(context).textTheme.titleMedium),
-        Text(
-          label,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    return Expanded(
+      child: Column(
+        children: [
+          ExcludeSemantics(child: Icon(icon, color: theme.colorScheme.primary)),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: theme.textTheme.titleMedium,
+            textAlign: TextAlign.center,
           ),
-        ),
-      ],
+          Text(
+            label,
+            style: theme.textTheme.bodySmall?.copyWith(color: muted),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
     );
   }
 }

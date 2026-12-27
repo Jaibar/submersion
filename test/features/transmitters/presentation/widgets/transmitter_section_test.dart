@@ -81,6 +81,7 @@ void main() {
     bool configured = true,
     String? cylinder,
     double? volume,
+    bool rental = false,
   }) => Transmitter(
     id: id,
     transmitterSerial: '4A21F',
@@ -89,6 +90,7 @@ void main() {
     equipmentId: cylinder,
     volumeL: volume,
     isConfigured: configured,
+    onRentalCylinders: rental,
     transmitterEquipmentId: 'tx-gear',
     createdAt: DateTime(2026),
     updatedAt: DateTime(2026),
@@ -197,6 +199,19 @@ void main() {
     expect(find.text('Transmitter 4A21F'), findsOneWidget);
   });
 
+  // Issue #5838.
+  testWidgets('a transmitter on rental cylinders says so, with its role and '
+      'size, and shows no banner', (tester) async {
+    await pump(tester, [key(rental: true, volume: 11.1)]);
+
+    expect(find.text('No cylinder set up'), findsNothing);
+    final line = find.textContaining('On rental cylinders');
+    expect(line, findsOneWidget);
+    final text = tester.widget<Text>(line).data!;
+    expect(text, startsWith('Stage \u2022 On rental cylinders \u2022 '));
+    expect(text, contains('11.1'));
+  });
+
   testWidgets('a set-up transmitter names its cylinder and role', (
     tester,
   ) async {
@@ -243,6 +258,17 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('CYLINDER PAGE'), findsOneWidget);
+  });
+
+  // Issue #5323: a transmitter on configurations has no one setup.
+  testWidgets('a transmitter on configurations says so, with no Apply', (
+    tester,
+  ) async {
+    await pump(tester, [key(cylinder: 'cyl').copyWith(onConfiguration: true)]);
+
+    expect(find.text('Set up by cylinder configurations'), findsOneWidget);
+    expect(find.textContaining('Stage'), findsNothing);
+    expect(find.text('Apply to existing dives'), findsNothing);
   });
 
   group('Apply to existing dives', () {

@@ -50,6 +50,7 @@ SiteSpeciesSummary spottedSummary(
   String name,
   SpeciesCategory category, {
   int count = 1,
+  bool isGroup = false,
 }) => SiteSpeciesSummary(
   speciesId: id,
   speciesName: name,
@@ -57,6 +58,7 @@ SiteSpeciesSummary spottedSummary(
   sightingCount: count,
   animalCount: count,
   diveCount: count,
+  isGroup: isGroup,
 );
 
 SiteSpeciesEntry expectedEntry(
@@ -72,10 +74,14 @@ SiteSpeciesEntry expectedEntry(
   createdAt: DateTime(2026),
 );
 
-/// [n] expected fish named Fish 0, Fish 1, ...
+/// The name of the [i]th of [expectedFish], padded so the names' text
+/// order is their index order: the card lists species by name (issue #656).
+String fishName(int i) => 'Fish ${i.toString().padLeft(3, '0')}';
+
+/// [n] expected fish named [fishName] 0, 1, ...
 List<SiteSpeciesEntry> expectedFish(int n) => [
   for (var i = 0; i < n; i++)
-    expectedEntry('f$i', 'Fish $i', SpeciesCategory.fish),
+    expectedEntry('f$i', fishName(i), SpeciesCategory.fish),
 ];
 
 /// Records any expected species written, so a tap that writes is caught.

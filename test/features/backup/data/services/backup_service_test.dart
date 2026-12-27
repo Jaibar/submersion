@@ -9,9 +9,12 @@ import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import 'package:submersion/core/data/repositories/sync_repository.dart';
 import 'package:submersion/core/database/database.dart';
+import 'package:submersion/core/models/log_entry.dart';
 import 'package:submersion/core/services/accounts/account_kind.dart';
 import 'package:submersion/core/services/backup_bookmark_service.dart';
 import 'package:submersion/core/services/cloud_storage/cloud_storage_provider.dart';
+import 'package:submersion/core/services/log_file_service.dart';
+import 'package:submersion/core/services/logger_service.dart';
 import 'package:submersion/core/services/restore_source_missing_exception.dart';
 import 'package:submersion/core/services/sync/crypto/keyslots.dart';
 import 'package:submersion/core/services/sync/library_epoch_store.dart';
@@ -511,6 +514,17 @@ void main() {
       });
     });
 
+    test('backups made within one second keep separate files', () async {
+      final service = BackupService(
+        dbAdapter: fakeDb,
+        preferences: preferences,
+      );
+      final names = [
+        for (var i = 0; i < 4; i++) (await service.performBackup()).filename,
+      ];
+      expect(names.toSet(), hasLength(4));
+    });
+
     group('backup notes', () {
       test('Backup Now passes the note to the copy and records it', () async {
         final service = BackupService(
@@ -548,6 +562,38 @@ void main() {
         expect(fakeDb.lastBackupNote, isNull);
         expect(record.note, isNull);
       });
+    });
+
+    group('debug log (#5462)', () {
+      test(
+        'a manual backup reaches the log file with debug mode off',
+        () async {
+          final logDir = Directory.systemTemp.createTempSync('backup_log_');
+          final fileService = LogFileService(logDirectory: logDir.path);
+          await fileService.initialize();
+          final previousFloor = LoggerService.minimumFileLevel;
+          addTearDown(() async {
+            await LoggerService.flushPendingWrites();
+            LoggerService.setFileService(null);
+            LoggerService.setMinimumFileLevel(previousFloor);
+            logDir.deleteSync(recursive: true);
+          });
+          LoggerService.configureFileLogging(fileService, verbose: false);
+
+          await BackupService(
+            dbAdapter: fakeDb,
+            preferences: preferences,
+          ).performBackup();
+          await LoggerService.flushPendingWrites();
+
+          final backupLines = (await fileService.readEntries())
+              .where((e) => e.category == LogCategory.backup)
+              .map((e) => e.message)
+              .toList();
+          expect(backupLines, contains(startsWith('Starting backup')));
+          expect(backupLines, contains(startsWith('Backup completed')));
+        },
+      );
     });
 
     group('restore re-baselines sync', () {

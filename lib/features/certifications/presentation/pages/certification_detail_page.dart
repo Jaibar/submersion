@@ -6,23 +6,30 @@ import 'package:go_router/go_router.dart';
 
 import 'package:submersion/core/utils/unit_formatter.dart';
 import 'package:submersion/core/router/pushed_route.dart';
+import 'package:submersion/core/theme/spacing.dart';
 import 'package:submersion/features/certifications/presentation/editing/certification_new_sitting.dart';
 import 'package:submersion/features/change_log/presentation/widgets/change_log_history_menu_item.dart';
 import 'package:submersion/features/divers/presentation/providers/diver_providers.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/shared/widgets/icon_detail_row.dart';
+import 'package:submersion/shared/widgets/logbook_menu.dart';
 import 'package:submersion/shared/widgets/master_detail/detail_scroll_retainer.dart';
 import 'package:submersion/features/buddies/presentation/providers/buddy_providers.dart';
 import 'package:submersion/features/certifications/domain/certification_title.dart';
 import 'package:submersion/features/certifications/domain/entities/certification.dart';
 import 'package:submersion/features/certifications/presentation/providers/certification_providers.dart';
+import 'package:submersion/features/certifications/presentation/widgets/certification_inactive_badge.dart';
+import 'package:submersion/features/certifications/domain/services/certification_supersession.dart';
 import 'package:submersion/features/courses/presentation/providers/course_providers.dart';
 import 'package:submersion/features/certifications/presentation/widgets/certification_currency_section.dart';
+import 'package:submersion/features/certifications/presentation/widgets/certification_credential_rows.dart';
+import 'package:submersion/features/certifications/presentation/widgets/certification_card_photos_layout.dart';
 import 'package:submersion/features/certifications/presentation/widgets/certification_ecard.dart';
 import 'package:submersion/features/certifications/presentation/certification_title_l10n.dart';
 import 'package:submersion/features/certification_agencies/presentation/certification_entry_display.dart';
 import 'package:submersion/features/certification_agencies/presentation/providers/certification_catalog_context.dart';
 import 'package:submersion/features/certification_agencies/presentation/providers/certification_catalog_providers.dart';
+import 'package:submersion/features/certification_agencies/presentation/widgets/agency_logo_tile.dart';
 import 'package:submersion/features/documents/presentation/widgets/documents_section.dart';
 import 'package:submersion/features/documents/domain/entities/document.dart';
 import 'package:submersion/shared/widgets/detail_row/detail_row_group.dart';
@@ -254,7 +261,7 @@ class _CertificationDetailContent extends ConsumerWidget {
           if (_creating)
             const SizedBox.shrink()
           else
-            _calculated(_buildStatusBanner(context, units)),
+            _calculated(_buildStatusBanner(context, ref, units)),
           if (!_creating) const SizedBox(height: 24),
 
           // Header with agency logo
@@ -268,7 +275,7 @@ class _CertificationDetailContent extends ConsumerWidget {
           // Dates
           _framed(
             CertificationCardId.dates,
-            _buildDatesSection(context, units),
+            _buildDatesSection(context, ref, units),
           ),
           const SizedBox(height: 16),
           // Refresher and renewal currency (issue #2267). Carries its own
@@ -376,27 +383,12 @@ class _CertificationDetailContent extends ConsumerWidget {
       ),
       child: Row(
         children: [
-          Container(
+          AgencyLogoTile(
+            agency: context.certificationCatalog.agency(certification.agency),
             width: 36,
             height: 36,
-            decoration: BoxDecoration(
-              color: colorScheme.primaryContainer,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Center(
-              child: Text(
-                _abbreviateAgency(
-                  context.certificationCatalog
-                      .agency(certification.agency)
-                      .localizedName(context.l10n),
-                ),
-                style: TextStyle(
-                  color: colorScheme.onPrimaryContainer,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 10,
-                ),
-              ),
-            ),
+            radius: Radii.r8,
+            badgeFontSize: 10,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -460,7 +452,22 @@ class _CertificationDetailContent extends ConsumerWidget {
     return true;
   }
 
-  Widget _buildStatusBanner(BuildContext context, UnitFormatter units) {
+  Widget _buildStatusBanner(
+    BuildContext context,
+    WidgetRef ref,
+    UnitFormatter units,
+  ) {
+    // An archived or superseded card no longer warns (issue #5601): it says
+    // what it is, in neutral colours, whatever its expiry.
+    final activity = watchCertificationActivity(ref, certification);
+    if (activity != CertificationActivity.active) {
+      return _buildInactiveBanner(
+        context,
+        activity,
+        ref.watch(certificationSupersessionProvider)[certification.id],
+        units,
+      );
+    }
     if (certification.isExpired) {
       return Semantics(
         label:
@@ -556,31 +563,80 @@ class _CertificationDetailContent extends ConsumerWidget {
     return const SizedBox.shrink();
   }
 
+  /// The banner of an archived or superseded card: its state and what it
+  /// means, with the card that replaced it when there is one.
+  Widget _buildInactiveBanner(
+    BuildContext context,
+    CertificationActivity activity,
+    Certification? replacement,
+    UnitFormatter units,
+  ) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final title = certificationActivityLabel(l10n, activity)!;
+    final replacementIssued = replacement?.issueDate;
+    final detail = activity == CertificationActivity.archived
+        ? l10n.certifications_detail_status_archivedHint
+        : replacementIssued != null
+        ? l10n.certifications_detail_status_supersededBy(
+            units.formatDate(replacementIssued),
+          )
+        : l10n.certifications_detail_status_supersededByNewer;
+    return Semantics(
+      label: '$title. $detail',
+      excludeSemantics: true,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(Spacing.s12),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(Radii.r8),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              certificationActivityIcon(activity),
+              color: scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: Spacing.s12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: scheme.onSurface,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    detail,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildHeader(BuildContext context) {
     return Center(
       child: Column(
         children: [
-          Container(
+          AgencyLogoTile(
+            agency: context.certificationCatalog.agency(certification.agency),
             width: 80,
             height: 80,
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primaryContainer,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Center(
-              child: Text(
-                _agencyBadge(
-                  context.certificationCatalog
-                      .agency(certification.agency)
-                      .localizedName(context.l10n),
-                ),
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onPrimaryContainer,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 20,
-                ),
-              ),
-            ),
+            radius: Radii.r16,
+            badgeFontSize: 20,
           ),
           const SizedBox(height: 16),
           Text(
@@ -649,33 +705,8 @@ class _CertificationDetailContent extends ConsumerWidget {
                       .level(certification.level!)
                       .localizedName(context.l10n),
                 ),
-              if (certification.hasMultipleCredentials)
-                IconDetailRow(
-                  icon: Icons.workspace_premium_outlined,
-                  label:
-                      context.l10n.certifications_detail_label_alsoRecognized,
-                  value: certification.additionalCredentials
-                      .map((c) {
-                        final a = context.certificationCatalog
-                            .agency(c.agency)
-                            .localizedName(context.l10n);
-                        final level = c.level;
-                        final l = level == null
-                            ? null
-                            : context.certificationCatalog
-                                  .level(level)
-                                  .localizedName(context.l10n);
-                        return l == null ? a : '$a $l';
-                      })
-                      .join(' · '),
-                ),
-              if (certification.cardNumber != null)
-                IconDetailRow(
-                  icon: Icons.numbers,
-                  label: context.l10n.certifications_detail_label_cardNumber,
-                  value: certification.cardNumber!,
-                  copyable: true,
-                ),
+              // The extra credentials and every card number (issue #5734).
+              ...certificationCredentialRows(context, certification),
             ],
           ),
         ),
@@ -683,7 +714,16 @@ class _CertificationDetailContent extends ConsumerWidget {
     );
   }
 
-  Widget _buildDatesSection(BuildContext context, UnitFormatter units) {
+  Widget _buildDatesSection(
+    BuildContext context,
+    WidgetRef ref,
+    UnitFormatter units,
+  ) {
+    // An archived or superseded card's expiry is history, not a warning
+    // (issue #5601).
+    final active =
+        watchCertificationActivity(ref, certification) ==
+        CertificationActivity.active;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -707,7 +747,9 @@ class _CertificationDetailContent extends ConsumerWidget {
                   icon: Icons.event_busy,
                   label: context.l10n.certifications_detail_label_expiryDate,
                   value: units.formatDate(certification.expiryDate),
-                  valueColor: certification.isExpired
+                  valueColor: !active
+                      ? null
+                      : certification.isExpired
                       ? Colors.red
                       : certification.expiresWithin(90)
                       ? Colors.orange
@@ -817,15 +859,4 @@ class _CertificationDetailContent extends ConsumerWidget {
       ),
     );
   }
-
-  String _abbreviateAgency(String displayName) {
-    if (displayName.length <= 4) {
-      return displayName;
-    }
-    return displayName.substring(0, 4);
-  }
-
-  /// The first four characters of an agency name, for the badge.
-  String _agencyBadge(String name) =>
-      name.length > 4 ? name.substring(0, 4) : name;
 }

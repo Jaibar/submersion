@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
+import 'package:submersion/features/courses/domain/course_order.dart';
 import 'package:submersion/features/courses/domain/entities/course.dart';
+import 'package:submersion/features/courses/presentation/course_status_text.dart';
 import 'package:submersion/features/courses/presentation/providers/course_providers.dart';
 import 'package:submersion/features/certification_agencies/presentation/certification_entry_display.dart';
 import 'package:submersion/features/certification_agencies/presentation/providers/certification_catalog_context.dart';
@@ -218,13 +220,7 @@ class _CourseMultiPickerSheetState
                       ),
                     );
                   }
-                  final sorted = [...courses]
-                    ..sort((a, b) {
-                      if (a.isInProgress != b.isInProgress) {
-                        return a.isInProgress ? -1 : 1;
-                      }
-                      return b.startDate.compareTo(a.startDate);
-                    });
+                  final sorted = [...courses]..sort(compareCoursesOpenFirst);
                   return ListView(
                     shrinkWrap: true,
                     children: [for (final c in sorted) _row(context, c)],
@@ -255,13 +251,21 @@ class _CourseMultiPickerSheetState
     final agency = context.certificationCatalog
         .agency(course.agency)
         .localizedName(l10n);
-    final started = l10n.courses_card_started(
-      ref.watch(unitFormatterProvider).formatDate(course.startDate),
+    final text = CourseStatusText(
+      l10n,
+      course,
+      today: ref.watch(courseTodayProvider),
     );
+    final date = text.date(ref.watch(unitFormatterProvider).formatDate);
+    final chip = text.isUpcoming
+        ? l10n.courses_status_upcoming
+        : course.isUndated
+        ? l10n.trips_list_undatedSection
+        : l10n.courses_picker_active;
     final label =
-        '$agency ${course.name}, $started'
+        '$agency ${course.name}, $date'
         '${selected ? ', ${l10n.courses_picker_selected}' : ''}'
-        '${course.isInProgress ? ', ${l10n.courses_picker_active}' : ''}';
+        '${course.isInProgress ? ', $chip' : ''}';
 
     return Semantics(
       label: label,
@@ -270,7 +274,7 @@ class _CourseMultiPickerSheetState
         value: selected,
         onChanged: (v) => _toggle(course.id, v ?? false),
         title: Text(course.name),
-        subtitle: Text('$agency - $started'),
+        subtitle: Text('$agency - $date'),
         secondary: course.isInProgress
             ? Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -279,7 +283,7 @@ class _CourseMultiPickerSheetState
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  l10n.courses_picker_active,
+                  chip,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: colorScheme.onPrimaryContainer,
                   ),

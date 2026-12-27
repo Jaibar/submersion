@@ -4,20 +4,23 @@ import 'package:submersion/features/dive_sites/presentation/editing/site_classif
     show mergedIds;
 import 'package:submersion/core/constants/enums.dart';
 import 'package:submersion/core/providers/provider.dart';
+import 'package:submersion/core/theme/spacing.dart';
 import 'package:submersion/features/equipment/data/repositories/equipment_tag_repository.dart';
 import 'package:submersion/features/equipment/domain/entities/equipment_item.dart';
 import 'package:submersion/features/equipment/presentation/editing/gear_item_card_ids.dart';
 import 'package:submersion/features/equipment/presentation/editing/gear_item_edit_fields.dart';
+import 'package:submersion/features/equipment/presentation/editing/gear_status_change.dart';
 import 'package:submersion/features/equipment/presentation/helpers/equipment_suggestion_action.dart';
 import 'package:submersion/features/equipment/presentation/providers/equipment_providers.dart';
-import 'package:submersion/features/equipment/presentation/utils/equipment_enum_display.dart';
 import 'package:submersion/features/equipment/presentation/widgets/equipment_tags_field.dart';
+import 'package:submersion/features/equipment/presentation/widgets/equipment_type_picker.dart';
 import 'package:submersion/features/tags/domain/entities/tag.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
 import 'package:submersion/shared/widgets/record_editing/edit_session.dart';
 import 'package:submersion/shared/widgets/record_editing/field_text_binding.dart';
 import 'package:submersion/shared/widgets/record_editing/sitting_list.dart';
 import 'package:submersion/shared/widgets/record_editing/sitting_load_failed.dart';
+import 'package:submersion/shared/widgets/record_editing/record_card_header.dart';
 
 /// The item's tags held in its page's sitting (issue #4527, phase 3, plan
 /// 6): chosen on the header block, written at Save. Only the difference is
@@ -48,7 +51,7 @@ final gearItemTagsList = SittingList<EquipmentItem, Tag>(
 
 /// The header block's editor: the item's name, its type (fixed while a dive
 /// computer or transmitter names the item, issue #3676), its tags, and for
-/// wishlist gear Mark purchased.
+/// wishlist gear Mark purchased, or for gear not owned I own it now.
 class GearItemHeaderEditor extends ConsumerStatefulWidget {
   const GearItemHeaderEditor({super.key, required this.session});
 
@@ -97,6 +100,19 @@ class _GearItemHeaderEditorState extends ConsumerState<GearItemHeaderEditor> {
       ..set(gearTypeField, type)
       ..set(gearParentField, parent);
   }
+
+  /// Suggest a category (#5103), from the link below the type or from the
+  /// type picker when a search finds nothing (#5248), which passes the
+  /// search text as the suggestion's [name].
+  Future<void> _suggest(EquipmentItem working, {String? name}) =>
+      suggestEquipmentCategory(
+        context,
+        ref,
+        currentType: working.type,
+        brand: working.brand,
+        model: working.model,
+        name: name,
+      );
 
   /// Wishlist gear bought: Active, and dated today unless a purchase date
   /// is set, as the read page's action does (#2025). Nothing is asked:
@@ -149,7 +165,7 @@ class _GearItemHeaderEditorState extends ConsumerState<GearItemHeaderEditor> {
             TextField(
               key: const ValueKey('gear-edit-name'),
               controller: _name.controller,
-              autofocus: true,
+              autofocus: RecordCardFrameScope.autofocusOf(context),
               textCapitalization: TextCapitalization.words,
               decoration: InputDecoration(
                 labelText: l10n.equipment_edit_nameLabel,
@@ -161,31 +177,22 @@ class _GearItemHeaderEditorState extends ConsumerState<GearItemHeaderEditor> {
               ),
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField<EquipmentType>(
+            // Grouped and searchable (#5248): the flat list of every type
+            // was hard to scan.
+            EquipmentTypeField(
               key: const ValueKey('gear-edit-type'),
-              initialValue: working.type,
-              decoration: InputDecoration(
-                labelText: l10n.equipment_edit_typeLabel,
-                prefixIcon: const Icon(Icons.category),
-                helperText: typeLocked
-                    ? l10n.equipment_edit_typeLockedHelper
-                    : null,
-                helperMaxLines: 2,
-              ),
-              items: [
-                for (final type in EquipmentType.values.sortedByLocalizedName(
-                  l10n,
-                ))
-                  DropdownMenuItem(
-                    value: type,
-                    child: Text(type.localizedName(l10n)),
-                  ),
-              ],
+              label: l10n.equipment_edit_typeLabel,
+              icon: Icons.category,
+              value: working.type,
+              helperText: typeLocked
+                  ? l10n.equipment_edit_typeLockedHelper
+                  : null,
               onChanged: typeLocked || hostUnchecked
                   ? null
                   : (value) {
                       if (value != null) _pickType(value);
                     },
+              onSuggest: (query) => _suggest(working, name: query),
             ),
             // Offered even while the type is locked: a computer's item can
             // still be gear the list has no type for (issue #5103).
@@ -195,13 +202,7 @@ class _GearItemHeaderEditorState extends ConsumerState<GearItemHeaderEditor> {
                 key: const ValueKey('gear-edit-suggest-category'),
                 icon: const Icon(Icons.lightbulb_outline, size: 18),
                 label: Text(l10n.equipment_suggest_link),
-                onPressed: () => suggestEquipmentCategory(
-                  context,
-                  ref,
-                  currentType: working.type,
-                  brand: working.brand,
-                  model: working.model,
-                ),
+                onPressed: () => _suggest(working),
               ),
             ),
             const SizedBox(height: 8),
@@ -224,6 +225,22 @@ class _GearItemHeaderEditorState extends ConsumerState<GearItemHeaderEditor> {
                   icon: const Icon(Icons.shopping_bag_outlined),
                   label: Text(l10n.equipment_detail_markPurchased),
                   onPressed: _markPurchased,
+                ),
+              ),
+            ],
+            // Gear only used so far that is now the diver's (issue #3326):
+            // Active, and dated today unless a purchase date is set. Nothing
+            // is asked: Cancel takes it back.
+            if (working.isRental) ...[
+              const SizedBox(height: Spacing.s16),
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: FilledButton.icon(
+                  key: const ValueKey('gear-edit-own-it-now'),
+                  icon: const Icon(Icons.add),
+                  label: Text(l10n.equipment_detail_ownItNow),
+                  onPressed: () =>
+                      setGearStatus(_session, EquipmentStatus.active),
                 ),
               ),
             ],

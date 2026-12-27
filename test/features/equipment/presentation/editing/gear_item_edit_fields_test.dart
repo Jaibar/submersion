@@ -198,12 +198,12 @@ void main() {
       EquipmentStatus.sold,
       EquipmentStatus.wanted,
     ]) {
-      test('Wanted, Retired and Sold store the item inactive: $status', () {
+      test('gear out of the kit is stored inactive: $status', () {
         final session = EditSession(regulator)..set(gearStatusField, status);
 
         expect(session.working.isActive, isFalse);
         expect(session.working.status, status);
-        // The values a Wanted item hides are kept, not cleared.
+        // The values such an item hides are kept, not cleared.
         expect(session.working.serialNumber, 'A1');
       });
     }
@@ -231,6 +231,11 @@ void main() {
         EquipmentStatus.sold,
       );
       expect(gearShownStatus(item()), EquipmentStatus.active);
+      // An inactive Lost row stays Lost, as the item page shows it.
+      expect(
+        gearShownStatus(item(status: EquipmentStatus.lost, isActive: false)),
+        EquipmentStatus.lost,
+      );
       // A Wanted row is inactive by design, and stays Wanted.
       expect(
         gearShownStatus(item(status: EquipmentStatus.wanted, isActive: false)),

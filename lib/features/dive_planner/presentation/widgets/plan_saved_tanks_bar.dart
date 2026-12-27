@@ -2,20 +2,24 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
+import 'package:submersion/core/constants/gas_mix_display.dart';
 import 'package:submersion/core/providers/provider.dart';
 import 'package:submersion/core/utils/unit_formatter.dart';
+import 'package:submersion/core/view_only/view_only_mode.dart';
 import 'package:submersion/features/cylinder_configs/domain/entities/cylinder_config.dart';
 import 'package:submersion/features/cylinder_configs/domain/entities/cylinder_config_item.dart';
 import 'package:submersion/features/cylinder_configs/domain/services/dive_tank_config_adapter.dart';
 import 'package:submersion/features/cylinder_configs/domain/services/tank_config_capture.dart';
 import 'package:submersion/features/cylinder_configs/presentation/providers/cylinder_config_providers.dart';
 import 'package:submersion/features/dive_log/domain/entities/dive.dart';
+import 'package:submersion/features/dive_log/domain/services/cylinder_gas_order.dart';
 import 'package:submersion/features/dive_planner/presentation/providers/dive_planner_providers.dart';
 import 'package:submersion/features/divers/presentation/providers/diver_providers.dart';
 import 'package:submersion/features/planner/domain/services/dive_plan_state_mapper.dart';
 import 'package:submersion/features/planner/domain/services/tank_role_resolver.dart';
 import 'package:submersion/features/planner/presentation/widgets/plan_name_dialog.dart';
 import 'package:submersion/l10n/l10n_extension.dart';
+import 'package:submersion/shared/widgets/remeasured_on_font_change.dart';
 
 const _uuid = Uuid();
 
@@ -60,7 +64,8 @@ class PlanSavedTanksBar extends ConsumerWidget {
     final items = [
       for (final config in configs)
         for (final item in config.items)
-          if (item.tankRole.isBreathingGas) item,
+          // Nor a surface supply hose (issue #5753).
+          if (item.tankRole.isPlannable) item,
     ];
     final units = ref.watch(unitFormatterProvider);
     final planTanks = ref.watch(
@@ -131,41 +136,42 @@ class PlanSavedTanksBar extends ConsumerWidget {
                 const SizedBox(height: 4),
                 // Side by side when the pane is wide enough, stacked when it
                 // is not: the editor pane can be narrower than two buttons.
-                OverflowBar(
-                  alignment: MainAxisAlignment.spaceBetween,
-                  overflowAlignment: OverflowBarAlignment.start,
-                  spacing: 8,
-                  children: [
-                    // One tank at a time: the diver picks which of the plan's
-                    // tanks to keep, then names it.
-                    PopupMenuButton<DiveTank>(
-                      enabled: planTanks.isNotEmpty,
-                      tooltip: l10n.divePlanner_savedTanks_save,
-                      onSelected: (tank) => _saveTank(context, ref, tank),
-                      itemBuilder: (context) => [
-                        for (final tank in planTanks)
-                          PopupMenuItem<DiveTank>(
-                            value: tank,
-                            child: Text(
-                              '${tank.name ?? tank.gasMix.name} · '
-                              '${tank.gasMix.name} · '
-                              '${units.formatTankVolume(tank.volume, tank.workingPressure)}',
-                            ),
-                          ),
-                      ],
-                      child: _MenuLabel(
-                        icon: Icons.save_outlined,
-                        text: l10n.divePlanner_savedTanks_save,
+                if (offersLogbookChanges)
+                  OverflowBar(
+                    alignment: MainAxisAlignment.spaceBetween,
+                    overflowAlignment: OverflowBarAlignment.start,
+                    spacing: 8,
+                    children: [
+                      // One tank at a time: the diver picks which of the plan's
+                      // tanks to keep, then names it.
+                      PopupMenuButton<DiveTank>(
                         enabled: planTanks.isNotEmpty,
+                        tooltip: l10n.divePlanner_savedTanks_save,
+                        onSelected: (tank) => _saveTank(context, ref, tank),
+                        itemBuilder: (context) => [
+                          for (final tank in planTanks.inGasOrder)
+                            PopupMenuItem<DiveTank>(
+                              value: tank,
+                              child: Text(
+                                '${tank.name ?? tank.gasMix.localizedName(l10n)} · '
+                                '${tank.gasMix.localizedName(l10n)} · '
+                                '${units.formatTankVolume(tank.volume, tank.workingPressure)}',
+                              ),
+                            ),
+                        ],
+                        child: _MenuLabel(
+                          icon: Icons.save_outlined,
+                          text: l10n.divePlanner_savedTanks_save,
+                          enabled: planTanks.isNotEmpty,
+                        ),
                       ),
-                    ),
-                    TextButton(
-                      onPressed: () =>
-                          context.push('/equipment/cylinder-configs'),
-                      child: Text(l10n.divePlanner_savedTanks_manage),
-                    ),
-                  ],
-                ),
+                      TextButton(
+                        onPressed: () =>
+                            context.push('/equipment/cylinder-configs'),
+                        child: Text(l10n.divePlanner_savedTanks_manage),
+                      ),
+                    ],
+                  ),
               ],
             ),
           ),
@@ -204,13 +210,18 @@ class PlanSavedTanksBar extends ConsumerWidget {
     DiveTank tank,
   ) async {
     final l10n = context.l10n;
+    final gasName = tank.gasMix.localizedName(l10n);
     final name = await showPlanNameDialog(
       context,
-      initialName: tank.name ?? tank.gasMix.name,
+      initialName: tank.name ?? gasName,
       title: l10n.divePlanner_savedTanks_saveTitle,
       fieldLabel: l10n.divePlanner_savedTanks_nameField,
     );
     if (name == null || !context.mounted) return;
+    // An unnamed tank kept under the gas it was offered as stays unnamed, so
+    // the saved cylinder names its gas in the app language rather than
+    // keeping today's word for it (issue #5744).
+    final savedName = tank.name == null && name.trim() == gasName ? null : name;
 
     try {
       final repository = ref.read(cylinderConfigRepositoryProvider);
@@ -233,7 +244,9 @@ class PlanSavedTanksBar extends ConsumerWidget {
         divePlanFromState(ref.read(divePlanNotifierProvider)),
       );
       final captured = const TankConfigCapture().fromTanks(
-        tanks: [tank.copyWith(name: name, role: roles[tank.id] ?? tank.role)],
+        tanks: [
+          tank.copyWith(name: savedName, role: roles[tank.id] ?? tank.role),
+        ],
         configId: configId,
         // The repository mints ids for empty ones.
         newId: (_) => '',
@@ -304,13 +317,20 @@ class _SavedTankChip extends StatelessWidget {
     final size = units.formatTankVolume(item.volumeL, item.workingPressureBar);
     return ActionChip(
       avatar: const Icon(Icons.add, size: 16),
-      label: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(item.label ?? gas.name),
-          Text('${gas.name} • $size', style: theme.textTheme.bodySmall),
-        ],
+      // Re-measured when a font arrives late, such as a web fallback for a
+      // saved label's glyph, or the label overflows its chip (issue #5473).
+      label: RemeasuredOnFontChange(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(item.label ?? gas.localizedName(context.l10n)),
+            Text(
+              '${gas.localizedName(context.l10n)} • $size',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
       ),
       onPressed: () => onPick(item),
     );
